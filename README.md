@@ -257,4 +257,5 @@ Sellbird is licensed under the [GNU Affero General Public License v3.0](LICENSE)
 
 TrulyInbox links in this project are affiliate links: the maintainer may earn a commission, at no extra cost to you.
 #   S e l l b i r d - A a k a r s h  
+ #   R e v o r a  
  

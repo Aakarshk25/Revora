@@ -29,6 +29,7 @@ from starlette.routing import Route
 
 import sellbird.dashboard as dash
 from sellbird import dashboard_auth as auth
+from sellbird import dashboard_instance
 
 POSIX = pytest.mark.skipif(os.name == "nt", reason="POSIX file modes (Windows uses ACLs)")
 ORIGIN = "http://127.0.0.1:5555"
@@ -684,13 +685,30 @@ def test_non_loopback_binds_are_refused(env, monkeypatch, host):
 def test_loopback_bind_prints_a_fragment_link(env, monkeypatch, capsys, host, shown):
     import uvicorn
     calls = []
-    monkeypatch.setattr(uvicorn, "run", lambda app, **k: calls.append(k))
+    monkeypatch.setattr(uvicorn.Server, "run",
+                        lambda server, sockets=None: calls.append(
+                            (server.config, [sock.getsockname()[1] for sock in sockets])))
     dash.start_dashboard(host=host, port=5599)
     out = capsys.readouterr().out
     assert f"http://{shown}:5599/#token={env['token']}" in out
     assert "?token" not in out and "?t=" not in out
-    assert calls[0]["host"] == host.strip("[]") and calls[0]["proxy_headers"] is False
-    assert calls[0]["log_level"] == "warning"
+    config, ports = calls[0]
+    assert config.host == host.strip("[]") and config.proxy_headers is False
+    assert config.log_level == "warning"
+    assert ports == [5599]
+
+
+def test_default_dashboard_port_is_assigned_by_the_os(env, monkeypatch, capsys):
+    import uvicorn
+    calls = []
+    monkeypatch.setattr(uvicorn.Server, "run",
+                        lambda server, sockets=None: calls.append(sockets[0].getsockname()[1]))
+
+    dash.start_dashboard()
+
+    port = calls[0]
+    assert 0 < port <= 65535
+    assert f"http://127.0.0.1:{port}/#token={env['token']}" in capsys.readouterr().out
 
 
 def test_startup_fails_closed_without_a_usable_token(env, monkeypatch):
@@ -719,6 +737,21 @@ def test_cli_dashboard_refuses_and_prints_links(env, monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == f"http://127.0.0.1:5555/#token={env['token']}"
 
 
+def test_cli_dashboard_url_uses_the_running_instance_port(env, monkeypatch, capsys):
+    import sellbird.cli as cli
+    from sellbird import dashboard_instance
+
+    dashboard_instance.write(env["dir"] / "data", host="127.0.0.1", port=49123,
+                             instance="test")
+    args = type("A", (), {"host": "127.0.0.1", "port": None, "url": True})()
+
+    cli.cmd_dashboard(args)
+
+    assert capsys.readouterr().out.strip() == (
+        f"http://127.0.0.1:49123/#token={env['token']}"
+    )
+
+
 def _free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -738,7 +771,7 @@ dash.PID_FILE = work / "data" / "sellbird.pid"
 dash.LOG_FILE = work / "data" / "sellbird.log"
 dash.token_store.configure(work / "data" / "dashboard-token")
 from sellbird.cli import main
-sys.argv = ["sellbird", "dashboard", "--port", sys.argv[2]]
+sys.argv = ["sellbird", "dashboard"] + (["--port", sys.argv[2]] if sys.argv[2] else [])
 main()
 """
 
@@ -785,26 +818,79 @@ def test_real_server_started_like_the_cli(tmp_path):
         assert stat.S_IMODE((tmp_path / "data" / "dashboard-token").stat().st_mode) == 0o600
 
 
+def test_concurrent_default_dashboards_get_distinct_ports(tmp_path):
+    script = tmp_path / "start.py"
+    script.write_text(START)
+    root = Path(dash.__file__).resolve().parent.parent
+    processes = []
+
+    def start(work):
+        (work / "data").mkdir(parents=True)
+        proc = subprocess.Popen(
+            [sys.executable, "-u", str(script), str(work), ""],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env={**os.environ, "PYTHONPATH": str(root)},
+        )
+        processes.append(proc)
+        return proc
+
+    def wait_for_server(proc, work):
+        info = None
+        for _ in range(200):
+            info = dashboard_instance.read(work / "data")
+            if info is not None:
+                try:
+                    response = httpx.get(
+                        f"http://127.0.0.1:{info.port}/", timeout=0.5, trust_env=False,
+                    )
+                    if response.status_code == 200:
+                        return info
+                except httpx.TransportError:
+                    pass
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        pytest.fail(f"Dashboard did not start: {proc.stdout.read()}")
+
+    first_dir, second_dir = tmp_path / "first", tmp_path / "second"
+    first = start(first_dir)
+    second = None
+    try:
+        first_info = wait_for_server(first, first_dir)
+        second = start(second_dir)
+        second_info = wait_for_server(second, second_dir)
+        assert first_info.port != second_info.port
+    finally:
+        for proc in processes:
+            proc.terminate()
+        for proc in processes:
+            proc.communicate(timeout=10)
+
+
 # ── The browser side (auth.js / app.js) under node ──
 
 WEB = Path(dash.__file__).resolve().parent / "web"
 
 NODE_HARNESS = r"""
-const store = {};
+const tabStore = {};
+const persistentStore = JSON.parse(process.argv[3] || '{}');
 const calls = [];
 let replaced = null;
 globalThis.window = {location: {origin: 'http://127.0.0.1:5555', pathname: '/',
                                 search: '', hash: process.argv[2] || ''}};
 globalThis.location = window.location;
 globalThis.history = {replaceState: (s, t, url) => { replaced = url; window.location.hash = ''; }};
-globalThis.sessionStorage = {getItem: k => (k in store ? store[k] : null),
-                             setItem: (k, v) => { store[k] = String(v); },
-                             removeItem: k => { delete store[k]; }};
+const storage = store => ({getItem: k => (k in store ? store[k] : null),
+                           setItem: (k, v) => { store[k] = String(v); },
+                           removeItem: k => { delete store[k]; }});
+globalThis.sessionStorage = storage(tabStore);
+globalThis.localStorage = storage(persistentStore);
 globalThis.fetch = (url, opts) => { calls.push({url, opts}); return Promise.resolve({}); };
 eval(require('fs').readFileSync(process.argv[1], 'utf8') +
      ';globalThis.T = {authFetch, sameOriginUrl, authToken, setAuthToken};');
 (async () => {
-  const out = {replaced, stored: authToken(), hashAfter: window.location.hash};
+  const out = {replaced, stored: authToken(), hashAfter: window.location.hash,
+               remembered: persistentStore['sellbird-dashboard-token'] || ''};
   out.urls = ['/api/x', '//evil.example/api', 'https://evil.example/api', '/\\evil.example',
               'javascript:alert(1)', 'api/x', '/api/x?all=true']
     .map(p => { const u = T.sameOriginUrl(p); return u ? u.href : null; });
@@ -821,25 +907,34 @@ eval(require('fs').readFileSync(process.argv[1], 'utf8') +
 """
 
 
-def _node(hash_value):
+def _node(hash_value, remembered=None):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    out = subprocess.run([node, "-e", NODE_HARNESS, str(WEB / "auth.js"), hash_value],
+    out = subprocess.run([node, "-e", NODE_HARNESS, str(WEB / "auth.js"), hash_value,
+                          json.dumps(remembered or {})],
                          capture_output=True, text=True, check=True, timeout=30)
     return json.loads(out.stdout)
 
 
-def test_fragment_token_moves_to_session_storage_and_leaves_the_url():
+def test_fragment_token_is_remembered_and_leaves_the_url():
     token = "T" * 43
     out = _node(f"#token={token}")
     assert out["stored"] == token
+    assert out["remembered"] == token
     assert out["replaced"] == "/" and out["hashAfter"] == ""
     assert out["call"]["auth"] == f"Bearer {token}"
     assert out["call"]["url"] == "http://127.0.0.1:5555/api/companies"
     assert out["call"]["ctype"] == "application/json"
     assert out["call"]["mode"] == "same-origin" and out["call"]["credentials"] == "omit"
     assert out["call"]["redirect"] == "error" and out["call"]["referrerPolicy"] == "same-origin"
+
+
+def test_remembered_token_unlocks_a_new_tab_without_another_prompt():
+    token = "T" * 43
+    out = _node("", {"sellbird-dashboard-token": token})
+    assert out["stored"] == token
+    assert out["call"]["auth"] == f"Bearer {token}"
 
 
 def test_bad_fragment_is_stripped_but_not_stored():

@@ -43,7 +43,7 @@ If `sellbird.local.yaml` exists it wins. It's gitignored, so a fork can carry re
 
 ```bash
 sellbird run                   # the heartbeat loop
-sellbird dashboard             # web UI at 127.0.0.1:5555 (--url: print the unlock link)
+sellbird dashboard             # web UI on an available localhost port (--url: print its unlock link)
 sellbird signals               # review/confirm what to prospect against
 sellbird discover              # find businesses; --providers / --estimate
 sellbird profile               # read discovered companies' sites (free)

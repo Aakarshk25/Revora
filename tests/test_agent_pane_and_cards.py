@@ -225,11 +225,15 @@ def test_the_campaign_report_counts_one_campaign(client):  # noqa: F811
 
 NODE = r"""
 const store = {}; const calls = []; let replaced = null;
+const persistent = {};
 globalThis.window = {location: {origin: 'http://127.0.0.1:5555', pathname: '/', search: '', hash: process.argv[2]}};
 globalThis.location = window.location;
 globalThis.history = {replaceState: (s, t, url) => { replaced = url; }};
 globalThis.sessionStorage = {getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); },
                              removeItem: k => { delete store[k]; }};
+globalThis.localStorage = {getItem: k => (k in persistent ? persistent[k] : null),
+                           setItem: (k, v) => { persistent[k] = String(v); },
+                           removeItem: k => { delete persistent[k]; }};
 const PANE = 'P'.repeat(43);
 globalThis.fetch = (url, opts) => {
   calls.push({url, body: opts && opts.body, auth: opts && opts.headers && opts.headers.get ? opts.headers.get('authorization') : null});
@@ -239,7 +243,7 @@ globalThis.fetch = (url, opts) => {
 eval(require('fs').readFileSync(process.argv[1], 'utf8') + ';globalThis.T = {authFetch, authToken};');
 (async () => {
   await T.authFetch('/api/today');
-  process.stdout.write(JSON.stringify({replaced, stored: T.authToken(), calls, failed: signInFailed}));
+  process.stdout.write(JSON.stringify({replaced, stored: T.authToken(), remembered: persistent, calls, failed: signInFailed}));
 })();
 """
 
@@ -260,6 +264,7 @@ def test_the_page_swaps_the_code_before_its_first_request(outcome):
     assert out["calls"][0]["url"] == "/api/pane/redeem" and json.loads(out["calls"][0]["body"]) == {"code": code}
     if outcome == "good":
         assert out["stored"] == "P" * 43 and out["calls"][1]["auth"] == "Bearer " + "P" * 43
+        assert out["remembered"] == {}
     else:
         assert out["stored"] == "" and out["failed"] is True and out["calls"][1]["auth"] is None
     assert code not in json.dumps(out["calls"][1:]) and out["stored"] != code

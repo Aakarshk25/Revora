@@ -3,8 +3,8 @@
 // Every API call needs the token `sellbird dashboard` prints. It arrives once,
 // in the link's #fragment (browsers never put fragments in HTTP requests or
 // Referer, so it stays out of server and proxy logs), is moved to
-// sessionStorage (this tab only, gone when it closes) and replaced in the
-// address bar before anything else on the page runs. The browser itself
+// browser storage and replaced in the address bar before anything else on
+// the page runs. The browser itself
 // sees the full link before then, so its history or extensions may too. It is only ever sent as an
 // Authorization header, and only to this origin: never a cookie, never a
 // query string, never another host.
@@ -53,29 +53,43 @@ function redeemSignInCode(code) {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: code}),
     mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
   }).then(r => r.ok ? r.json() : null).then(d => {
-    if (d && d.token) setAuthToken(d.token);
+    if (d && d.token) setAuthToken(d.token, false);
     else signInFailed = true;
   }).catch(() => {}).finally(() => { _pendingSignIn = null; });
 }
 
 function authToken() {
+  let token = '';
   try {
-    let token = sessionStorage.getItem(AUTH_KEY);
+    token = sessionStorage.getItem(AUTH_KEY);
     if (!token) {
       token = sessionStorage.getItem(LEGACY_AUTH_KEY);
-      if (token) { sessionStorage.setItem(AUTH_KEY, token); sessionStorage.removeItem(LEGACY_AUTH_KEY); }
+      if (token) {
+        sessionStorage.setItem(AUTH_KEY, token);
+        sessionStorage.removeItem(LEGACY_AUTH_KEY);
+      }
     }
-    return token || '';
+  } catch { /* fall back to browser-wide storage */ }
+  if (AUTH_TOKEN_RE.test(token || '')) return token;
+  try {
+    token = localStorage.getItem(AUTH_KEY) || '';
+    return AUTH_TOKEN_RE.test(token) ? token : '';
   } catch { return ''; }
 }
 
-function setAuthToken(token) {
+function setAuthToken(token, remember = true) {
   if (!AUTH_TOKEN_RE.test(token || '')) return false;
-  try { sessionStorage.setItem(AUTH_KEY, token); return true; } catch { return false; }
+  let stored = false;
+  if (remember) {
+    try { localStorage.setItem(AUTH_KEY, token); stored = true; } catch { /* browser storage may be disabled */ }
+  }
+  try { sessionStorage.setItem(AUTH_KEY, token); stored = true; } catch { /* browser storage may be disabled */ }
+  return stored;
 }
 
 function clearAuthToken() {
   try { sessionStorage.removeItem(AUTH_KEY); } catch { /* ignore */ }
+  try { localStorage.removeItem(AUTH_KEY); } catch { /* ignore */ }
 }
 
 // A same-origin URL for an absolute path ("/api/..."), or null.

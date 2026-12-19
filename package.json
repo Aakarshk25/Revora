@@ -1,0 +1,7 @@
+{
+  "name": "sellbird-local-dashboard",
+  "private": true,
+  "scripts": {
+    "dev": "python -m sellbird dashboard"
+  }
+}

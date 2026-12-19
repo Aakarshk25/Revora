@@ -54,7 +54,7 @@ People will ask "how does this work?" — explain it simply:
 
 - **"Can it use ChatGPT / Codex instead of Claude?"** → Yes, opt-in. Install Codex CLI 0.159.3 (`npm install -g @openai/codex@0.159.3`; other versions are refused), run `codex login` with ChatGPT, and set `brain: { provider: codex, model: gpt-5.5 }` in sellbird.yaml (or choose codex in `sellbird setup`, which suggests gpt-5.5, or `sellbird train <url> --provider codex --model gpt-5.5`). Any exact model ID from the account's catalog also works, including Luna, Sol and Terra models (e.g. `gpt-6.1-sol`): Sellbird runs them in a private text-only catalog copy with no tools. A blank model picks the highest-priority listed model; an unlisted model needs an explicit ID, and unknown model IDs or unrecognised tool modes are refused. Claude stays the default; Sellbird never switches providers on its own. Each Codex call runs isolated with no tools — see docs/codex.md. macOS and Linux only; on Windows, Codex is refused, so use Claude. Don't edit the user's own `~/.codex` config to make it work.
 
-- **"What's the dashboard?"** → Have the user run `sellbird dashboard` in their own terminal and open the private link it prints (`http://127.0.0.1:5555/#token=…`; `sellbird dashboard --url` prints it again). Don't read, print or repeat the token yourself: it unlocks the dashboard. It opens on **Today**: anything waiting on a decision, then the pipeline. A dock at the bottom holds six places: Today, Outbound (Waiting for you, Replies, Campaigns, Find businesses, Signals, Social), Inbound (Leads, Texts, Mentions), People (and Companies), Calendar, Numbers (and Model usage) and Set up (Everything Sellbird does, Your company, Inboxes, Sending and keys, Limits, Texting, Engine, Your agent, Activity, Help).
+- **"What's the dashboard?"** → Have the user run `sellbird dashboard` in their own terminal and open the private localhost link it prints (`sellbird dashboard --url` prints it again). Don't read, print or repeat the token yourself: it unlocks the dashboard. It opens on **Today**: anything waiting on a decision, then the pipeline. A dock at the bottom holds six places: Today, Outbound (Waiting for you, Replies, Campaigns, Find businesses, Signals, Social), Inbound (Leads, Texts, Mentions), People (and Companies), Calendar, Numbers (and Model usage) and Set up (Everything Sellbird does, Your company, Inboxes, Sending and keys, Limits, Texting, Engine, Your agent, Activity, Help).
 
 - **"What are signals?"** → Signals are the facts Sellbird collects about a business: who its current agency is, whether it's running ads, whether it has online booking, how it ranks. **Sellbird proposes; you confirm.** Nothing is collected until the user says yes on the Signals screen, under Set up (or `sellbird signals --confirm ...`). That keeps spend intentional and makes every prospect list explainable: a cohort is a query over signals a human chose, not a black box.
 
@@ -390,7 +390,7 @@ send_campaigns > write_campaigns > prospect > idle (run analyst). Replies are re
 ```bash
 source .venv/bin/activate    # Always activate venv first
 sellbird run                   # Start the heartbeat loop
-sellbird dashboard             # Web UI at http://127.0.0.1:5555 (open the printed link)
+sellbird dashboard             # Web UI on an available localhost port (open the printed link)
 sellbird setup                 # Re-run setup wizard
 sellbird train <url>           # Train on a product website
 sellbird status                # Pipeline summary

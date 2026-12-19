@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -4694,14 +4695,14 @@ def _check_loopback_bind(host: str) -> str:
         raise DashboardSetupError(
             f"Refusing to listen on {host!r}: the dashboard only listens on this machine "
             "(127.0.0.1, ::1 or localhost). To reach it from elsewhere, tunnel instead: "
-            "ssh -L 5555:127.0.0.1:5555 <this-host>")
+            "ssh -L <local-port>:127.0.0.1:<dashboard-port> <this-host>")
     return name
 
 
 def dashboard_url(host: str = "127.0.0.1", port: int = 5555) -> str:
     """The unlock link. The token rides in the #fragment, which browsers
     never send to the server (so it stays out of logs and Referer); the
-    page moves it to sessionStorage and strips it from the address bar."""
+    page remembers it in browser storage and strips it from the address bar."""
     name = _check_loopback_bind(host)
     try:
         if ipaddress.ip_address(name).version == 6:
@@ -4755,26 +4756,57 @@ def build_app(*, guard: Middleware | None = None, routers: Sequence[APIRouter] =
     return new
 
 
-def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
+def _bind_dashboard_socket(host: str, port: int | None) -> tuple[socket.socket, int]:
+    """Reserve a loopback port before printing the URL or starting Uvicorn."""
+    requested_port = port or 0
+    try:
+        addresses = socket.getaddrinfo(host, requested_port, type=socket.SOCK_STREAM)
+    except OSError as e:
+        raise DashboardSetupError(f"Couldn't resolve dashboard host {host!r}: {e}") from e
+
+    last_error = None
+    for family, socktype, proto, _, address in addresses:
+        listener = socket.socket(family, socktype, proto)
+        try:
+            listener.bind(address)
+            listener.listen(socket.SOMAXCONN)
+            listener.setblocking(False)
+            return listener, int(listener.getsockname()[1])
+        except OSError as e:
+            last_error = e
+            listener.close()
+
+    raise DashboardSetupError(
+        f"Couldn't bind the dashboard to {host}:{requested_port}: {last_error}"
+    )
+
+
+def start_dashboard(host: str = "127.0.0.1", port: int | None = None):
     """Start the dashboard server (loopback only, token required)."""
     import uvicorn
 
     try:
         bind = _check_loopback_bind(host)
-        url = dashboard_url(host, port)
+        token_store.get()
     except (DashboardSetupError, auth.TokenError) as e:
         raise DashboardSetupError(str(e)) from e
 
-    print(f"\n  Sellbird Dashboard running. Open this link to unlock it:\n\n    {url}\n")
-    print(f"  The token is stored in {token_store.path} (owner-only). Keep the link")
-    print("  private; anyone with it can use the dashboard. Press Ctrl+C to stop.\n")
-    if os.name == "nt":
-        print("  Windows: the token file is protected by your folder's permissions,")
-        print("  not POSIX file modes.\n")
+    listener, port = _bind_dashboard_socket(bind, port)
     from sellbird import dashboard_instance
-    dashboard_instance.write(DB_PATH.parent, host=bind, port=port, instance=INSTANCE_ID)
     try:
-        uvicorn.run(app, host=bind, port=port, log_level="warning",
-                    proxy_headers=False, server_header=False, date_header=False)
+        url = dashboard_url(host, port)
+        print(f"\n  Sellbird Dashboard running. Open this link to unlock it:\n\n    {url}\n")
+        print(f"  The token is stored in {token_store.path} (owner-only). Keep the link")
+        print("  private; anyone with it can use the dashboard. Press Ctrl+C to stop.\n")
+        if os.name == "nt":
+            print("  Windows: the token file is protected by your folder's permissions,")
+            print("  not POSIX file modes.\n")
+        dashboard_instance.write(DB_PATH.parent, host=bind, port=port, instance=INSTANCE_ID)
+        config = uvicorn.Config(
+            app, host=bind, port=port, log_level="warning",
+            proxy_headers=False, server_header=False, date_header=False,
+        )
+        uvicorn.Server(config).run(sockets=[listener])
     finally:
+        listener.close()
         dashboard_instance.remove(DB_PATH.parent, instance=INSTANCE_ID)

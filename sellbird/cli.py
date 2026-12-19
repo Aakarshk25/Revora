@@ -199,17 +199,20 @@ def cmd_connect(args):
 
 def cmd_dashboard(args):
     """Launch the local web dashboard."""
-    from sellbird.dashboard import DashboardSetupError, dashboard_url, start_dashboard
+    from sellbird.dashboard import DB_PATH, DashboardSetupError, dashboard_url, start_dashboard
     from sellbird.dashboard_auth import TokenError
+    from sellbird import dashboard_instance
 
-    if not 1 <= args.port <= 65535:
-        print(f"  Invalid port: {args.port}. Must be 1-65535.")
+    if args.port is not None and not 0 <= args.port <= 65535:
+        print(f"  Invalid port: {args.port}. Must be 0-65535.")
         sys.exit(2)
 
     try:
         if getattr(args, "url", False):
-            # The unlock link for an already-running dashboard.
-            print(dashboard_url(host=args.host, port=args.port))
+            info = dashboard_instance.read(DB_PATH.parent) if args.port in (None, 0) else None
+            host = info.host if info else args.host
+            port = info.port if info else (args.port or 5555)
+            print(dashboard_url(host=host, port=port))
             return
         start_dashboard(host=args.host, port=args.port)
     except (DashboardSetupError, TokenError) as e:
@@ -1373,7 +1376,8 @@ def main():
     sub.add_argument("--host", default="127.0.0.1",
                      help="Loopback address to listen on (default: 127.0.0.1; "
                           "other addresses are refused)")
-    sub.add_argument("--port", type=int, default=5555, help="Port (default: 5555)")
+    sub.add_argument("--port", type=int, default=None,
+                     help="Port to listen on (default: choose an available port)")
     sub.add_argument("--url", action="store_true",
                      help="Print the unlock link (with its token) and exit")
     sub.set_defaults(func=cmd_dashboard)

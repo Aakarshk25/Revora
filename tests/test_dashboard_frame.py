@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 
 from tests.test_dashboard_signals import client  # noqa: F401  (fixture)
-from sellbird.state import StateManager
+from revora.state import StateManager
 
-WEB = Path(__file__).resolve().parent.parent / "sellbird" / "web"
+WEB = Path(__file__).resolve().parent.parent / "revora" / "web"
 PLACES = ["today", "outbound", "inbound", "people", "calendar", "numbers", "setup"]
 # The fifteen tabs of the sidebar this frame replaced: none may go missing.
 OLD_TABS = ["today", "company", "outbox", "inboxes", "conversations", "signals", "discover",

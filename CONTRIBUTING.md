@@ -1,12 +1,12 @@
-# Contributing to Sellbird
+# Contributing to Revora
 
 For anyone changing this repository and opening pull requests, and above all
 for coding agents (Claude Code, Codex, Cursor, Aider). `CLAUDE.md` is different:
-it guides someone *using* Sellbird. This file is about contributing to it.
+it guides someone *using* Revora. This file is about contributing to it.
 
 ## No real contact data, anywhere it gets published
 
-This repository is public. Sellbird's job is finding real people at real businesses,
+This repository is public. Revora's job is finding real people at real businesses,
 so testing it turns up real names, addresses and phone numbers. Those stay on
 your machine. A pull request once listed thirteen real people's work addresses,
 with their names and employers, in its description and test fixtures, and
@@ -19,7 +19,7 @@ issue:**
 - a real person's name, email address, phone number or street address;
 - a real business found while testing: its name, domain, website URL or
   location, including inside HTML copied from its site;
-- anything taken from `data/sellbird.db`, a user's export, an Outbox item, a reply,
+- anything taken from `data/revora.db`, a user's export, an Outbox item, a reply,
   or a live test run.
 
 **Do this instead:**
@@ -61,27 +61,26 @@ Tests never send real email: use the fake providers in `tests/`.
 
 ## Releases (maintainers)
 
-Every GitHub release note opens with this line, so people watching releases know where announcements go:
+Use the repository release page for announcements:
 
 ```markdown
-> **Follow [@sellbirdagent](https://x.com/sellbirdagent) on X** for new releases, features and the roadmap.
+https://github.com/Aakarshk25/Revora/releases
 ```
 
-Announce the release on X first, then link that post from the release notes.
+Publish release announcements through the repository's release page.
 
 ## License, CLA and sign-off
 
-Sellbird is licensed under the GNU Affero General Public License v3.0 only
+Revora is licensed under the GNU Affero General Public License v3.0 only
 (see `LICENSE`). Code from the MIT-licensed Harvey releases (0.3.x and
 earlier) keeps its MIT notice in `NOTICE`.
 
 ### Contributor License Agreement
 
-Before your first pull request can be merged, sign the
-[Sellbird Contributor License Agreement](CLA.md). You keep the copyright in
-your work. The CLA gives Sellbird a permanent license to use your contribution
-anywhere, including in the hosted version of Sellbird, and to release it under
-other licenses later. Your contribution is still published under the AGPL for
+The inherited contributor agreement and its signing workflow are preserved
+from the upstream project in `CLA.md` and `.github/workflows/cla.yml`; this
+branding update does not change their terms or the rights holder they name.
+Follow that agreement when contributing under its terms. Your contribution is still published under the AGPL for
 everyone else.
 
 To sign, post this comment on your pull request:

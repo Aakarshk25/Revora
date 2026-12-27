@@ -5,6 +5,7 @@ DNS results and catalogue results are isolated fixtures; no production
 database, public lead requests or outbound messages are used.
 """
 import asyncio
+from datetime import datetime, timedelta, timezone
 import os
 import socket
 import sqlite3
@@ -21,6 +22,7 @@ from scripts.init_hosted_db import build_seed
 PASSWORD = "qa-owner-password-unique-123"
 NEW_PASSWORD = "qa-owner-new-password-456"
 AGENT = "agent-only-" + "a" * 40
+CRON = "cron-only-" + "c" * 40
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("REVORA_UI_CHROMIUM_PATH"),
@@ -47,6 +49,9 @@ def ui_server(tmp_path, monkeypatch):
     monkeypatch.setenv("REVORA_OWNER_PASSWORD", PASSWORD)
     monkeypatch.setenv("REVORA_AGENT_TOKEN", AGENT)
     monkeypatch.setenv("REVORA_SESSION_SECRET", "session-only-" + "s" * 40)
+    monkeypatch.setenv("CRON_SECRET", CRON)
+    clock = {"offset": 0}
+    monkeypatch.setattr(hosted.scheduler, "_now", lambda: datetime.now(timezone.utc) + timedelta(seconds=clock["offset"]))
 
     def lead(n):
         website = f"https://clinic-{n}.example.com"
@@ -85,7 +90,7 @@ def ui_server(tmp_path, monkeypatch):
                 break
             time.sleep(0.025)
         assert server.started
-        yield origin
+        yield origin, clock
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -93,6 +98,7 @@ def ui_server(tmp_path, monkeypatch):
 
 
 def test_owner_dashboard_browser_acceptance(ui_server):
+    origin, clock = ui_server
     from playwright.sync_api import sync_playwright, expect
     errors = []
     with sync_playwright() as p:
@@ -114,7 +120,7 @@ def test_owner_dashboard_browser_acceptance(ui_server):
             pg.get_by_role("button", name="Save " + kind, exact=True).click()
             expect(pg.locator("#message")).to_contain_text("Saved. No messages sent.")
 
-        pg.goto(ui_server)
+        pg.goto(origin)
         pg.locator("#password").fill(PASSWORD)
         pg.get_by_role("button", name="Sign in", exact=True).click()
         expect(pg.locator("#cards .card")).to_have_count(4)
@@ -208,6 +214,32 @@ def test_owner_dashboard_browser_acceptance(ui_server):
         pg.get_by_role("button", name="Reject draft", exact=True).click()
         expect(pg.locator("#list")).to_contain_text("rejected")
 
+        # Schedule a review reminder, verify the separate cron secret,
+        # simulate future time without sleep, and complete the in-app review.
+        nav("Review reminders")
+        pg.locator("#reminder-target").select_option(index=1)
+        raw_due = pg.evaluate("""() => {const d=new Date(Date.now()+300000);
+             return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}""")
+        pg.locator("#reminder-due").fill(raw_due)
+        pg.locator("#reminder-note").fill("Read and refine the rejected draft")
+        pg.get_by_role("button", name="Schedule reminder", exact=True).click()
+        expect(pg.locator("#reminder-list")).to_contain_text("Read and refine the rejected draft")
+        expect(pg.locator("#reminder-list .status-pill")).to_have_text("scheduled")
+        pg.get_by_role("button", name="Check due now", exact=True).click()
+        expect(pg.locator("#message")).to_contain_text("Marked 0 reviews due")
+        assert pg.request.get(origin + "/api/cron/review-heartbeat",
+                              headers={"Authorization": "Bearer " + AGENT}).status == 401
+        clock["offset"] = 600
+        tick = pg.request.get(origin + "/api/cron/review-heartbeat",
+                              headers={"Authorization": "Bearer " + CRON})
+        assert tick.status == 200 and tick.json()["processed"] == 1
+        pg.get_by_role("button", name="Check due now", exact=True).click()
+        expect(pg.locator("#message")).to_contain_text("Marked 0 reviews due")
+        expect(pg.locator("#reminder-list .status-pill")).to_have_text("due")
+        pg.get_by_role("button", name="Mark reviewed", exact=True).click()
+        expect(pg.locator("#reminder-list .status-pill")).to_have_text("completed")
+        expect(pg.locator("#reminder-heartbeat")).to_contain_text("Last successful check")
+
         nav("Analytics")
         expect(pg.locator("#analytics-results")).to_contain_text("QA campaign")
         expect(pg.locator("#analytics-results")).to_contain_text("Not available")
@@ -217,24 +249,46 @@ def test_owner_dashboard_browser_acceptance(ui_server):
         expect(pg.locator("#audit-log")).to_contain_text("reject_draft")
         # Every main screen remains horizontally scroll-free on narrow phones.
         names = ["Companies", "Discover leads", "Contacts", "Campaigns", "Drafts",
-                 "Analytics", "Setup checklist", "Agent connection", "Account"]
+                 "Analytics", "Review reminders", "Setup checklist", "Agent connection", "Account"]
         for width in (320, 360, 390, 768, 1280):
             pg.set_viewport_size({"width": width, "height": 844})
             for name in names:
                 nav(name)
                 assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, name)
+        # Keep an old Account loader pending while navigating away/back, then
+        # release it after typing. It must not replace the new password form.
+        nav("Companies")
+        held = []
+        def hold_old_account(route):
+            if not held:
+                held.append(route)
+            else:
+                route.continue_()
+        pg.route("**/api/account", hold_old_account)
         nav("Account")
-        expect(pg.get_by_role("button", name="Change password", exact=True)).to_be_visible()
+        expect(pg.locator("#account-results")).to_contain_text("Loading account settings")
+        pg.wait_for_timeout(150)
+        assert held
+        nav("Companies")
+        nav("Account")
+        expect(pg.get_by_role("button", name="Change password", exact=True)).to_be_visible(timeout=15000)
         pg.locator("#account-current_password").fill(PASSWORD)
         pg.locator("#account-new_password").fill(NEW_PASSWORD)
         pg.locator("#account-confirm_password").fill(NEW_PASSWORD)
+        held[0].fulfill(json={"password_change_available": False})
+        pg.wait_for_timeout(200)
+        expect(pg.locator("#account-current_password")).to_have_value(PASSWORD)
+        pg.unroute("**/api/account", hold_old_account)
+        pg.get_by_role("button", name="Refresh", exact=True).click()
+        expect(pg.get_by_role("button", name="Refresh", exact=True)).to_be_enabled(timeout=15000)
+        expect(pg.locator("#account-new_password")).to_have_value(NEW_PASSWORD)
         pg.get_by_role("button", name="Change password", exact=True).click()
-        expect(pg.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
+        expect(pg.get_by_role("button", name="Sign in", exact=True)).to_be_visible(timeout=15000)
         pg.locator("#password").fill(NEW_PASSWORD)
         pg.get_by_role("button", name="Sign in", exact=True).click()
         expect(pg.locator("#cards .card")).to_have_count(4)
         pg.get_by_role("button", name="Sign out", exact=True).click()
         expect(pg.get_by_role("button", name="Sign in", exact=True)).to_be_visible()
-        assert pg.request.get(ui_server + "/api/status").status == 401
+        assert pg.request.get(origin + "/api/status").status == 401
         assert not errors, errors
         browser.close()

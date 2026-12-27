@@ -93,3 +93,59 @@ def test_owner_password_change_revokes_sessions(client,monkeypatch):
     assert client.post('/login',headers=origin,json={'username':'owner','password':'unique_new_password_123'}).status_code==200
     assert client.get('/api/summary').status_code==200
     assert client.get('/privacy').status_code==200 and client.get('/terms').status_code==200
+
+
+def test_admin_recovery_is_one_time_and_draft_only(client,monkeypatch):
+    from tests.test_hosted_pilot import OWNER
+    origin={'Origin':'http://testserver'}
+    monkeypatch.setenv('REVORA_SESSION_SECRET','s'*48)
+    monkeypatch.delenv('REVORA_RECOVERY_TOKEN',raising=False)
+    assert client.get('/recover').status_code==200
+    assert client.get('/recover/status').json()['available'] is False
+    monkeypatch.setenv('REVORA_RECOVERY_TOKEN','r'*48)
+    assert client.get('/recover/status').json()['available'] is True
+    data={'token':'r'*48,'new_password':'recovered_unique_password_123'}
+    assert client.post('/recover',json=data).status_code==403
+    assert client.post('/recover',headers=origin,json={**data,'token':'w'*48}).status_code==403
+    result=client.post('/recover',headers=origin,json=data)
+    assert result.status_code==200,result.text
+    assert client.get('/recover/status').json()['available'] is False
+    assert client.post('/recover',headers=origin,json=data).status_code in (403,409)
+    assert client.post('/login',headers=origin,json={'username':'owner','password':OWNER}).status_code==401
+    assert client.post('/login',headers=origin,json={'username':'owner','password':data['new_password']}).status_code==200
+
+
+def test_owner_review_scheduler_and_independent_cron_token(client,monkeypatch):
+    from datetime import datetime,timezone,timedelta
+    owner=auth('owner');monkeypatch.setenv('CRON_SECRET','cron-'+'c'*48)
+    company=client.post('/api/companies',headers=owner,json={'name':'Reminder Test','website':'https://reminder.example.org'}).json()['id']
+    person=client.post('/api/contacts',headers=owner,json={'company_id':company,'email':'info@reminder.example.org'}).json()['id']
+    data={'target_kind':'contact','target_id':person,'due_at':(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),'note':'Review lead only'}
+    assert client.post('/api/reminders',headers=auth(),json=data).status_code==403
+    r=client.post('/api/reminders',headers=owner,json=data);assert r.status_code==200,r.text
+    reminder=r.json()['id'];assert client.get('/api/reminders',headers=owner).status_code==200
+    assert client.get('/api/cron/review-heartbeat').status_code==401
+    assert client.get('/api/cron/review-heartbeat',headers=auth()).status_code==401
+    hb=client.get('/api/cron/review-heartbeat',headers={'Authorization':'Bearer cron-'+'c'*48})
+    assert hb.status_code==200,hb.text
+    assert hb.json()['sending_enabled'] is False
+    assert client.post('/api/reminders/'+reminder+'/cancel',headers=owner,json={}).status_code==200
+    assert client.post('/api/sending/start',headers=owner,json={}).status_code==404
+
+
+def test_http_login_rate_limit_independent_client_and_agent(client,monkeypatch):
+    from tests.test_hosted_pilot import OWNER
+    monkeypatch.setenv('VERCEL','1')
+    monkeypatch.setenv('REVORA_SESSION_SECRET','s'*48)
+    first={'Origin':'http://testserver','x-vercel-forwarded-for':'192.0.2.1'}
+    bad={'username':'owner','password':'intentionally-wrong-password'}
+    for i in range(15):
+        r=client.post('/login',headers=first,json=bad)
+        assert r.status_code==401,r.text
+    denied=client.post('/login',headers=first,json={'username':'owner','password':OWNER})
+    assert denied.status_code==429 and int(denied.headers['retry-after'])>0
+    second={'Origin':'http://testserver','x-vercel-forwarded-for':'192.0.2.2'}
+    assert client.post('/login',headers=second,json={'username':'owner','password':OWNER}).status_code==200
+    assert client.get('/api/summary').status_code==200
+    # No account-wide lockout, no limiter on a machine bearer credential.
+    assert client.get('/api/summary',headers=auth()).status_code==200

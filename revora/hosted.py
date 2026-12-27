@@ -34,6 +34,8 @@ from revora import hosted_records as records
 from revora import hosted_analytics as analytics
 from revora import hosted_discovery as discovery
 from revora import hosted_credentials as credentials
+from revora import hosted_scheduler as scheduler
+from revora import hosted_auth_limits as limits
 
 storage.register_backend('turso', TursoBackend())
 WEB = Path(__file__).parent / 'web' / 'hosted.html'
@@ -78,6 +80,14 @@ def secure_cookie():
     return os.environ.get('REVORA_PUBLIC_ORIGIN', '').startswith('https://')
 
 
+async def reserve_auth(s,request,purpose):
+    try: reservation=await limits.reserve_auth_attempt(s,request,purpose)
+    except limits.AuthLimitError: raise HTTPException(503,'Authentication temporarily unavailable') from None
+    if not reservation.allowed:
+        raise HTTPException(429,'Too many authentication attempts. Try again later.',headers={'Retry-After':str(reservation.retry_after)})
+    return reservation
+
+
 async def role(request):
     auth = request.headers.get('authorization', '')
     owner = key('REVORA_OWNER_PASSWORD')
@@ -90,21 +100,24 @@ async def role(request):
     token=request.cookies.get(SESSION_COOKIE)
     if scheme.lower()!='basic' and not token:
         return None
-    owner_state=await credentials.owner_credential_state(await state())
+    owner_db=await state()
+    owner_state=await credentials.owner_credential_state(owner_db)
     if not owner_state.configured:
         return None
     secret=credentials.session_secret()
-    if scheme.lower() == 'basic':
-        try:
-            username, password = base64.b64decode(value, validate=True).decode().split(':', 1)
-        except (ValueError, UnicodeDecodeError):
-            username, password = '', ''
-        if username == 'owner' and await credentials.verify_owner_password(await state(), password, credential_state=owner_state):
-            return 'owner'
     if secret and token and credentials.valid_owner_session(token,secret,owner_state.generation):
         return 'owner'
     if not secret and owner_state.generation==0 and valid_session(token, owner):
         return 'owner'
+    if scheme.lower() == 'basic':
+        reservation=await reserve_auth(owner_db,request,'basic')
+        try:
+            username, password = base64.b64decode(value, validate=True).decode().split(':', 1)
+        except (ValueError, UnicodeDecodeError):
+            username, password = '', ''
+        if username == 'owner' and await credentials.verify_owner_password(owner_db, password, credential_state=owner_state):
+            await limits.auth_success(owner_db,request,'basic',attempt=reservation)
+            return 'owner'
     return None
 
 
@@ -299,7 +312,24 @@ async def record_error_handler(request: Request, exc: records.RecordError):
 @app.middleware('http')
 async def guard(request: Request, call_next):
     path = request.url.path
-    if path in ('/privacy','/terms') and request.method in ('GET','HEAD'):
+    if path == '/api/cron/review-heartbeat':
+        if request.method != 'GET' or not scheduler.cron_authorized(request.headers.get('authorization','')):
+            response=JSONResponse({'error':'Scheduler authentication required'},status_code=401)
+        else:
+            try: response=await call_next(request)
+            except Exception: response=JSONResponse({'error':'Review scheduler unavailable'},status_code=503)
+    elif path == '/recover' and request.method in ('GET','HEAD'):
+        response=HTMLResponse(WEB.with_name('hosted-recovery.html').read_text(encoding='utf-8'))
+    elif path == '/recover/status' and request.method=='GET':
+        try: response=JSONResponse({'available':await credentials.recovery_available(await state())})
+        except Exception: response=JSONResponse({'available':False})
+    elif path == '/recover' and request.method=='POST':
+        if not allowed_origin(request.headers.get('origin')):
+            response=JSONResponse({'error':'Invalid request origin'},status_code=403)
+        elif 'application/json' not in request.headers.get('content-type',''):
+            response=JSONResponse({'error':'JSON required'},status_code=415)
+        else: response=await call_next(request)
+    elif path in ('/privacy','/terms') and request.method in ('GET','HEAD'):
         public_page=WEB.with_name('hosted-privacy.html' if path=='/privacy' else 'hosted-terms.html')
         response=HTMLResponse(public_page.read_text(encoding='utf-8'))
     elif path == '/health':
@@ -308,11 +338,16 @@ async def guard(request: Request, call_next):
         if re.fullmatch(r'[0-9a-f]{40}',release): payload['release'] = release
         response = JSONResponse(payload, status_code=code)
     else:
+        auth_error=None
         try:
             principal = await role(request)
-        except (credentials.CredentialStorageError, HTTPException):
-            principal = None
-        if path == '/' and request.method in ('GET','HEAD') and not principal:
+        except HTTPException as e:
+            principal=None;auth_error=JSONResponse({'detail':e.detail},status_code=e.status_code,headers=e.headers or {})
+        except credentials.CredentialStorageError:
+            principal=None;auth_error=JSONResponse({'detail':'Owner credentials unavailable'},status_code=503)
+        if auth_error is not None:
+            response=auth_error
+        elif path == '/' and request.method in ('GET','HEAD') and not principal:
             response = HTMLResponse(LOGIN.read_text(encoding='utf-8'))
         elif path == '/login' and request.method == 'POST':
             if not allowed_origin(request.headers.get('origin')):
@@ -347,6 +382,25 @@ async def guard(request: Request, call_next):
         'Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
     return response
 
+@app.post('/recover')
+async def api_recover_password(request: Request):
+    try:
+        raw=await request.body()
+        if len(raw)>8192:raise ValueError()
+        data=await request.json()
+        if not isinstance(data,dict) or set(data)!={'token','new_password'} or not all(isinstance(data[k],str) for k in data):raise ValueError()
+    except (ValueError,TypeError):raise HTTPException(422,'Invalid recovery request') from None
+    s=await state(); reservation=await reserve_auth(s,request,'recover')
+    try: await credentials.recover_owner_password(s,data['token'],data['new_password'])
+    except credentials.CredentialChangeError as e:
+        raise HTTPException({'not_configured':503,'invalid_recovery':403,'invalid_new':422,'conflict':409}.get(e.code,422),str(e)) from None
+    except credentials.CredentialStorageError:raise HTTPException(503,'Owner recovery unavailable') from None
+    await limits.auth_success(s,request,'recover',attempt=reservation)
+    await observability.record_write('change_password',actor='owner')
+    response=JSONResponse({'status':'password_changed','reauthenticate':True})
+    response.delete_cookie(SESSION_COOKIE,httponly=True,secure=secure_cookie(),samesite='strict',path='/')
+    return response
+
 @app.post('/login')
 async def login(request: Request):
     # Avoid returning Pydantic validation errors containing the submitted password.
@@ -377,8 +431,10 @@ async def login(request: Request):
         raise HTTPException(503, detail + ' Update it in Vercel and redeploy.')
     if len(password) < OWNER_PASSWORD_MIN_LENGTH:
         raise HTTPException(422, 'Password must be at least 8 characters')
+    reservation=await reserve_auth(s,request,'login')
     if username != 'owner' or not await credentials.verify_owner_password(s,password,credential_state=owner_state):
         raise HTTPException(401, 'Invalid username or password')
+    await limits.auth_success(s,request,'login',attempt=reservation)
     secret=credentials.session_secret()
     if secret: token=credentials.make_owner_session(secret,owner_state.generation)
     elif owner_state.generation==0: token=make_session(owner)
@@ -421,10 +477,12 @@ async def api_password_change(request: Request):
         data=await request.json()
         if not isinstance(data,dict) or set(data)!={'current_password','new_password'} or not all(isinstance(data[k],str) for k in data):raise ValueError()
     except (ValueError,TypeError):raise HTTPException(422,'Invalid password change request') from None
-    try: await credentials.change_owner_password(await state(),data['current_password'],data['new_password'])
+    s=await state(); reservation=await reserve_auth(s,request,'login')
+    try: await credentials.change_owner_password(s,data['current_password'],data['new_password'])
     except credentials.CredentialChangeError as e:
         raise HTTPException({'not_configured':503,'invalid_current':403,'invalid_new':422,'conflict':409}.get(e.code,422),str(e)) from None
     except credentials.CredentialStorageError: raise HTTPException(503,'Owner credentials unavailable') from None
+    await limits.auth_success(s,request,'login',attempt=reservation)
     await observability.record_write('change_password',actor='owner')
     response=JSONResponse({'status':'password_changed','reauthenticate':True})
     response.delete_cookie(SESSION_COOKIE,httponly=True,secure=secure_cookie(),samesite='strict',path='/')
@@ -641,5 +699,46 @@ async def api_analytics(request: Request, limit: int=100, offset: int=0):
 async def api_onboarding(request: Request):
     require_owner(request)
     return await analytics.onboarding_status(await state())
+
+@app.exception_handler(scheduler.SchedulerError)
+async def scheduler_error_handler(request: Request, exc: scheduler.SchedulerError):
+    return JSONResponse({'detail':exc.message},status_code=exc.status_code)
+
+class ReminderInput(Input):
+    target_kind: str = Field(min_length=1,max_length=20)
+    target_id: str = Field(min_length=1,max_length=100)
+    due_at: str = Field(min_length=1,max_length=100)
+    note: str = Field(default='',max_length=500)
+
+@app.get('/api/reminders')
+async def api_reminders(request: Request,status: str='',page: int=1,page_size: int=25):
+    require_owner(request)
+    return await scheduler.list_reminders(await state(),status=status,page=page,page_size=page_size)
+
+@app.post('/api/reminders')
+async def api_schedule_reminder(data: ReminderInput,request: Request):
+    require_owner(request)
+    return await scheduler.schedule_reminder(await state(),data.target_kind,data.target_id,data.due_at,data.note)
+
+@app.post('/api/reminders/{reminder_id}/cancel')
+async def api_cancel_reminder(reminder_id: str,request: Request):
+    require_owner(request)
+    return await scheduler.cancel_reminder(await state(),reminder_id)
+
+@app.post('/api/reminders/{reminder_id}/complete')
+async def api_complete_reminder(reminder_id: str,request: Request):
+    require_owner(request)
+    return await scheduler.complete_reminder(await state(),reminder_id)
+
+@app.post('/api/reminders/run-due')
+async def api_run_due(request: Request):
+    require_owner(request)
+    return await scheduler.run_due(await state())
+
+@app.get('/api/cron/review-heartbeat')
+async def cron_review_heartbeat(request: Request):
+    if not scheduler.cron_authorized(request.headers.get('authorization','')):
+        raise HTTPException(401,'Scheduler authentication required')
+    return await scheduler.run_due(await state())
 
 app.mount('/mcp', StatelessMCP())

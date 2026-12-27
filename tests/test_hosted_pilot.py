@@ -19,6 +19,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv('REVORA_OWNER_PASSWORD', OWNER)
     monkeypatch.setenv('REVORA_AGENT_TOKEN', AGENT)
     monkeypatch.setenv('REVORA_PUBLIC_ORIGIN', ORIGIN)
+    monkeypatch.setenv('REVORA_AUTH_LIMITS_DISABLED','1')  # TestClient has a synthetic non-IP host
+    monkeypatch.delenv('VERCEL',raising=False)
     from revora.hosted import app
     # Use an independent, persistent SQLite file to exercise the same async
     # storage adapter with the actual Revora schema and SQL (no cloud account).

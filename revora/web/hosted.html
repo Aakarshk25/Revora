@@ -88,6 +88,7 @@
     <button type="button" data-page="campaigns">Campaigns</button>
     <button type="button" data-page="drafts">Drafts</button>
     <button type="button" data-page="analytics">Analytics</button>
+    <button type="button" data-page="reminders">Review reminders</button>
     <button type="button" data-page="onboarding">Setup checklist</button>
     <button type="button" data-page="connect">Agent connection</button>
     <button type="button" data-page="account">Account</button>
@@ -161,6 +162,37 @@
     <div id="discovery-results"></div>
     <div id="discovery-save-result" aria-live="polite"></div>
     <p id="discovery-attribution" class="muted"></p>
+  </section>
+
+  <section class="pane hidden" id="reminders">
+    <p class="section-kicker">In-app review queue · Sending off</p>
+    <h2>Review reminders</h2>
+    <div class="notice">Schedule reminders to personally review an existing draft, contact or campaign. Due reminders appear in this workspace only: no external notification, automated outreach or post-send follow-up is executed.</div>
+    <p class="muted">Hosted daily heartbeat: 04:00 UTC nominal (09:30–10:30 IST on the current Hobby plan; actual execution may be within the scheduled hour). Use Check due now to process up to 20 due reminders without waiting.</p>
+    <div id="reminder-heartbeat" class="subsection"><p class="loading">Checking heartbeat…</p></div>
+    <button type="button" id="run-reminders">Check due now</button>
+    <div class="layout subsection">
+      <div class="pane">
+        <h3>Schedule review</h3>
+        <form id="reminder-form">
+          <label>Record type<select id="reminder-kind" required><option value="draft">Draft</option><option value="contact">Contact</option><option value="campaign">Campaign</option></select></label>
+          <label>Search records<input id="reminder-search" type="search" maxlength="200" placeholder="Find an existing record"></label>
+          <label>Record<select id="reminder-target" required></select></label>
+          <small id="reminder-options"></small>
+          <label>Review time (your local timezone)<input id="reminder-due" type="datetime-local" required></label>
+          <small id="reminder-zone"></small>
+          <label>Private note (optional)<textarea id="reminder-note" maxlength="500" placeholder="What should you review?"></textarea></label>
+          <button type="submit" class="primary" id="schedule-reminder">Schedule reminder</button>
+          <div id="reminder-form-result" role="status"></div>
+        </form>
+      </div>
+      <div class="pane">
+        <h3>Scheduled and due reviews</h3>
+        <label>Status<select id="reminder-filter"><option value="">All reminders</option><option value="due">Due</option><option value="scheduled">Scheduled</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></label>
+        <div id="reminder-list" aria-live="polite"><p class="loading">Loading reviews…</p></div>
+        <div id="reminder-pagination" class="pager hidden"></div>
+      </div>
+    </div>
   </section>
 
   <section class="pane hidden" id="analytics">
@@ -252,7 +284,8 @@ const defaults=()=>({q:'',status:'',email_status:'',location:'',industry:'',sort
 const filters={companies:defaults(),contacts:defaults(),drafts:defaults()};
 let current='companies',listSequence=0,statsSequence=0,editing=null,formSequence=0;
 let cache={companies:[],contacts:[],campaigns:[]},latestStatus=null,analyticsOffset=0;
-const panelIds=['workspace','discovery','analytics','onboarding','connect','account'];
+const panelIds=['workspace','discovery','analytics','onboarding','connect','account','reminders'];
+let analyticsSequence=0,onboardingSequence=0,accountSequence=0,accountBusy=false,remindersSequence=0,reminderOptionsSequence=0;
 
 function renderTotals(data){$('cards').replaceChildren(card('Companies',data.companies),card('Contacts',data.contacts),card('Campaigns',data.campaigns),card('Awaiting review',data.pending_drafts))}
 function renderStatus(data){
@@ -401,13 +434,17 @@ async function loadRecords(kind=current){if(!configs[kind]||current!==kind)retur
 function renderPager(kind,d){const p=$('pagination');p.classList.remove('hidden');p.replaceChildren();const pages=Math.max(1,d.total_pages||1);const prev=button('Previous',()=>{filters[kind].page=Math.max(1,filters[kind].page-1);loadRecords(kind)});prev.disabled=d.page<=1;
   const next=button('Next',()=>{filters[kind].page++;loadRecords(kind)});next.disabled=d.page>=pages||d.total===0;p.append(prev,el('span','Page '+d.page+' of '+pages+' · '+d.total+' records'),next);
 }
-function showPage(page){if(!configs[page]&&!panelIds.includes(page))return;current=page;listSequence++;message('');$('nav').querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===page)));
+function showPage(page){if(!configs[page]&&!panelIds.includes(page))return;if(accountBusy){message('Please wait while your password change is in progress.');return}
+  const previous=current;current=page;listSequence++;analyticsSequence++;onboardingSequence++;remindersSequence++;reminderOptionsSequence++;genOptionsSeq++;genContactsSeq++;
+  if(previous!==page){accountSequence++;if(previous==='account'){$('account-results').querySelectorAll('input').forEach(f=>f.value='');$('account-results').replaceChildren()}}
+  message('');$('nav').querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===page)));
   const visible=configs[page]?'workspace':page;for(const name of panelIds)$(name).classList.toggle('hidden',name!==visible);
   if(configs[page]){$('listtitle').textContent=configs[page].title+' records';configureFilters(page);renderForm(page);$('draft-generator').classList.toggle('hidden',page!=='drafts');loadRecords(page);if(page==='drafts'&&$('draft-generator').open)loadGeneratorOptions()}
   else if(page==='connect'){$('endpoint').textContent=location.origin+'/mcp/';renderAgentDetails();refreshStats()}
   else if(page==='analytics'){analyticsOffset=0;loadAnalytics()}
   else if(page==='onboarding')loadOnboarding();
   else if(page==='account')loadAccount();
+  else if(page==='reminders'){if(previous!=='reminders'){reminderPage=1;setReminderMinimum()}loadReminderOptions();loadReminders()}
 }
 $('nav').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)showPage(b.dataset.page)});
 $('filters').addEventListener('submit',e=>{e.preventDefault();if(paginated.has(current)){readFilters(current);loadRecords(current)}});
@@ -430,17 +467,17 @@ $('csv-export').addEventListener('click',async e=>{const kind=current;if(!pagina
   }catch(err){message(err.message)}finally{busy(b,false)}
 });
 
-let genContactsSeq=0,genSearchTimer;
+let genContactsSeq=0,genOptionsSeq=0,genSearchTimer;
 async function loadGeneratorContacts(query=''){
   const seq=++genContactsSeq,select=$('generator-contact');try{const r=await fetchPicker('contacts',query);
-    if(seq!==genContactsSeq)return;populatePicker(select,'contacts',r.items);
-  }catch(e){if(seq===genContactsSeq)notice($('generator-result'),e.message,'warn-text')}
+    if(seq!==genContactsSeq||current!=='drafts')return;populatePicker(select,'contacts',r.items);
+  }catch(e){if(seq===genContactsSeq&&current==='drafts')notice($('generator-result'),e.message,'warn-text')}
 }
 async function loadGeneratorOptions(){
-  $('generator-result').replaceChildren();populatePicker($('generator-campaign'),'campaigns',cache.campaigns||[]);
+  const seq=++genOptionsSeq;$('generator-result').replaceChildren();populatePicker($('generator-campaign'),'campaigns',cache.campaigns||[]);
   populatePicker($('generator-contact'),'contacts',cache.contacts||[]);
-  try{const r=await fetchPicker('campaigns');populatePicker($('generator-campaign'),'campaigns',r.items)}catch(e){notice($('generator-result'),e.message,'warn-text')}
-  await loadGeneratorContacts($('generator-search').value);
+  try{const r=await fetchPicker('campaigns');if(seq!==genOptionsSeq||current!=='drafts')return;populatePicker($('generator-campaign'),'campaigns',r.items)}catch(e){if(seq===genOptionsSeq&&current==='drafts')notice($('generator-result'),e.message,'warn-text')}
+  if(seq!==genOptionsSeq||current!=='drafts')return;await loadGeneratorContacts($('generator-search').value);
 }
 $('draft-generator').addEventListener('toggle',()=>{if($('draft-generator').open&&current==='drafts')loadGeneratorOptions()});
 $('generator-search').addEventListener('input',()=>{clearTimeout(genSearchTimer);genSearchTimer=setTimeout(()=>loadGeneratorContacts($('generator-search').value),300)});
@@ -493,23 +530,98 @@ $('save-leads').addEventListener('click',async e=>{if(!selectedLeads.size)return
 
 function analyticsMetrics(parent,d){const grid=el('div');grid.className='metrics';const pairs=[['Drafts retained',d.drafts_created],['Awaiting review',d.pending_review],['Approved drafts only',d.approved],['Rejected',d.rejected],['Recorded sends (historical)',d.sent],['Replies',d.replies],['Meetings booked',d.meetings_booked]];
   for(const [k,v] of pairs)grid.append(card(k,v===null||v===undefined?'Not available':v,'metric'));parent.append(grid)}
-async function loadAnalytics(){const box=$('analytics-results');box.replaceChildren(el('p','Loading analytics…'));try{const d=await api('analytics?'+params({limit:25,offset:analyticsOffset}));if(current!=='analytics')return;box.replaceChildren(el('h3','Workspace totals'));analyticsMetrics(box,d.totals||{});
+async function loadAnalytics(){const seq=++analyticsSequence,box=$('analytics-results');box.replaceChildren(el('p','Loading analytics…'));try{const d=await api('analytics?'+params({limit:25,offset:analyticsOffset}));if(current!=='analytics'||seq!==analyticsSequence)return;box.replaceChildren(el('h3','Workspace totals'));analyticsMetrics(box,d.totals||{});
   notice(box,'Recorded sends are historical database records only; the hosted pilot does not deliver email. Replies: not available. Meetings: workspace-level records only.');
   box.append(el('h3','Campaign breakdown'));for(const r of d.campaigns||[]){const card=el('article');card.className='record';card.append(el('strong',r.name||'Unnamed campaign'));detail(card,'Status',r.status);card.append(keyValues([['Drafts retained',r.drafts_created??'Not available'],['Pending review',r.pending_review??'Not available'],['Approved draft-only',r.approved??'Not available'],['Rejected',r.rejected??'Not available'],['Recorded sends',r.sent??'Not available'],['Replies','Not available'],['Meetings by campaign','Not available']]));box.append(card)}
   if(!(d.campaigns||[]).length)notice(box,'Create a campaign to start collecting metrics.');
   const p=d.pagination||{},nav=el('div');nav.className='pager';const prev=button('Previous',()=>{analyticsOffset=Math.max(0,analyticsOffset-25);loadAnalytics()});prev.disabled=analyticsOffset===0;
   const next=button('Next',()=>{analyticsOffset+=25;loadAnalytics()});next.disabled=!p.has_more;nav.append(prev,el('span',(p.total||0)+' campaigns'),next);box.append(nav)
-  }catch(e){box.replaceChildren(el('p',e.message),button('Retry',loadAnalytics))}
+  }catch(e){if(current==='analytics'&&seq===analyticsSequence)box.replaceChildren(el('p',e.message),button('Retry',loadAnalytics))}
 }
-async function loadOnboarding(){const box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding')return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
+async function loadOnboarding(){const seq=++onboardingSequence,box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding'||seq!==onboardingSequence)return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
   const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts'};
   for(const step of data.steps||[]){const li=el('li'),title=el('span',step.title);title.className='step-title';li.append(pill(step.complete?'Done':'Pending',step.complete?'good':'warning'),title);if(!step.complete&&pages[step.id])li.append(button('Open',()=>showPage(pages[step.id])));steps.append(li)}
   box.append(steps);if(data.note)notice(box,data.note)
-  }catch(e){box.replaceChildren(el('p',e.message),button('Retry',loadOnboarding))}
+  }catch(e){if(current==='onboarding'&&seq===onboardingSequence)box.replaceChildren(el('p',e.message),button('Retry',loadOnboarding))}
 }
+let reminderPage=1,reminderSearchTimer;
+function setReminderMinimum(){
+  const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  $('reminder-due').min=local;$('reminder-zone').textContent='Timezone: '+(Intl.DateTimeFormat().resolvedOptions().timeZone||'your local timezone')+'. Stored internally as UTC.';
+}
+async function loadReminderOptions(){
+  const seq=++reminderOptionsSequence,kind=$('reminder-kind').value,q=$('reminder-search').value.trim(),select=$('reminder-target'),info=$('reminder-options');info.textContent='Loading existing records…';
+  try{
+    let rows,total;
+    if(kind==='draft'){const r=await api('records/drafts?'+params({q,page:1,page_size:100,sort:'created_at',direction:'desc'}));rows=r.items||[];total=r.total||0}
+    else if(kind==='contact'){const r=await fetchPicker('contacts',q);rows=r.items;total=r.total}
+    else{const r=await fetchPicker('campaigns');rows=r.items.filter(x=>!q||String(x.name||'').toLowerCase().includes(q.toLowerCase()));total=rows.length}
+    if(seq!==reminderOptionsSequence||current!=='reminders')return;
+    const selected=select.value;select.replaceChildren();option(select,'','Select '+kind);
+    const seen=new Set();for(const row of rows){if(!row.id||seen.has(row.id))continue;seen.add(row.id);const label=kind==='draft'?((row.subject||'Draft')+(row.to_email?' · '+row.to_email:'')):pickerText(kind==='contact'?'contacts':'campaigns',row);option(select,row.id,label)}
+    if(selected&&!seen.has(selected))option(select,selected,selected+' (previous selection)');select.value=selected||'';
+    info.textContent=rows.length+' of '+total+' available options. Search to find another existing record.';
+  }catch(err){if(seq===reminderOptionsSequence&&current==='reminders'){select.replaceChildren();option(select,'','Could not load records');info.textContent=err.message}}
+}
+$('reminder-kind').addEventListener('change',()=>{$('reminder-target').replaceChildren();$('reminder-search').value='';loadReminderOptions()});
+$('reminder-search').addEventListener('input',()=>{clearTimeout(reminderSearchTimer);reminderSearchTimer=setTimeout(loadReminderOptions,300)});
+$('reminder-search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(reminderSearchTimer);loadReminderOptions()}});
+$('reminder-form').addEventListener('submit',async e=>{
+  e.preventDefault();const b=$('schedule-reminder'),result=$('reminder-form-result');result.replaceChildren();
+  const due=new Date($('reminder-due').value);
+  if(Number.isNaN(due.getTime())||due.getTime()<=Date.now()){notice(result,'Choose a future local review time.','warn-text');return}
+  busy(b,true,'Scheduling…');try{
+    const r=await api('reminders',{target_kind:$('reminder-kind').value,target_id:$('reminder-target').value,due_at:due.toISOString(),note:$('reminder-note').value});
+    notice(result,r.duplicate?'This reminder already exists.':'Review reminder scheduled. No message will be sent.','success-text');
+    if(!r.duplicate){$('reminder-due').value='';$('reminder-note').value='';setReminderMinimum()}
+    reminderPage=1;await loadReminders();
+  }catch(err){notice(result,err.message,'warn-text')}finally{busy(b,false)}
+});
+function renderReminder(r){
+  const d=el('article');d.className='record';const status=r.status||'scheduled';
+  d.append(el('strong',r.target_label||'Review '+r.target_kind),pill(status,status==='due'?'warning':status==='completed'?'good':''));
+  detail(d,'Record type',r.target_kind);detail(d,'Review time (local)',displayTime(r.due_at));detail(d,'Private note',r.note);
+  if(r.due_marked_at)detail(d,'Marked due',displayTime(r.due_marked_at));
+  if(r.target_missing)notice(d,'The original record no longer exists. You can dismiss this reminder.','warn-text');
+  const actions=el('div');actions.className='record-actions';
+  if(['scheduled','due'].includes(status))actions.append(button('Cancel reminder',async e=>runRecordAction(e.currentTarget,'Cancelling…',async()=>{if(!window.confirm('Cancel this review reminder? The underlying record will not be changed.'))return;await api('reminders/'+encodeURIComponent(r.id)+'/cancel',{});message('Review reminder cancelled.',true);await loadReminders()}),'danger'));
+  if(status==='due')actions.append(button('Mark reviewed',async e=>runRecordAction(e.currentTarget,'Completing…',async()=>{await api('reminders/'+encodeURIComponent(r.id)+'/complete',{});message('Review reminder completed. No message was sent.',true);await loadReminders()}),'primary'));
+  const pages={draft:'drafts',contact:'contacts',campaign:'campaigns'};
+  if(!r.target_missing&&pages[r.target_kind])actions.append(button('Open '+pages[r.target_kind],()=>showPage(pages[r.target_kind])));
+  d.append(actions);return d;
+}
+async function loadReminders(){
+  if(current!=='reminders')return;const seq=++remindersSequence,list=$('reminder-list'),heartbeatBox=$('reminder-heartbeat');
+  $('reminder-pagination').classList.add('hidden');list.replaceChildren(el('p','Loading reviews…'));
+  try{
+    const data=await api('reminders?'+params({status:$('reminder-filter').value,page:reminderPage,page_size:25}));
+    if(seq!==remindersSequence||current!=='reminders')return;
+    const h=data.heartbeat||{},counts=data.counts||{};
+    heartbeatBox.replaceChildren(el('h3','Last heartbeat'),keyValues([['Last successful check',displayTime(h.last_heartbeat_at)],['Last attempt',displayTime(h.last_attempt_at)],['Marked due in last check',h.last_due_count??0]]));
+    if(h.last_error)notice(heartbeatBox,h.last_error,'warn-text');
+    const metrics=el('div');metrics.className='metrics';for(const [label,value] of [['Scheduled',counts.scheduled],['Due',counts.due],['Completed',counts.completed]])metrics.append(card(label,value??0,'metric'));heartbeatBox.append(metrics);
+    if(!data.items||!data.items.length){
+      if(data.total>0&&reminderPage>Math.max(1,data.total_pages)){reminderPage=Math.max(1,data.total_pages);await loadReminders();return}
+      list.replaceChildren(el('p','No reminders match this status. Schedule one using the form.'))
+    }else list.replaceChildren(...data.items.map(renderReminder));
+    const pager=$('reminder-pagination'),pages=Math.max(1,data.total_pages||1);pager.classList.remove('hidden');const prev=button('Previous',()=>{reminderPage--;loadReminders()});prev.disabled=reminderPage<=1;
+    const next=button('Next',()=>{reminderPage++;loadReminders()});next.disabled=reminderPage>=pages;pager.replaceChildren(prev,el('span','Page '+reminderPage+' of '+pages+' · '+data.total+' reviews'),next);
+  }catch(err){if(seq===remindersSequence&&current==='reminders'){list.replaceChildren(el('p',err.message),button('Retry',loadReminders));heartbeatBox.replaceChildren(el('p','Heartbeat status unavailable.'))}}
+}
+$('reminder-filter').addEventListener('change',()=>{reminderPage=1;loadReminders()});
+$('run-reminders').addEventListener('click',async e=>runRecordAction(e.currentTarget,'Checking…',async()=>{
+  const r=await api('reminders/run-due',{});message('Marked '+(r.processed??0)+' reviews due. '+(r.remaining_due??0)+' additional overdue reminders remain. No messages sent.',true);await loadReminders()
+}));
+
 async function loadAccount(){
-  const box=$('account-results');box.replaceChildren(el('p','Loading account settings…'));
-  try{const state=await api('account');if(current!=='account')return;box.replaceChildren();
+  if(current!=='account')return;
+  const box=$('account-results');
+  // Never recreate a password form while the owner is typing or the request
+  // is in flight. The generation guard also rejects a loader from a previous
+  // navigation to this same page.
+  if(accountBusy||Array.from(box.querySelectorAll('input')).some(f=>f.value))return;
+  const seq=++accountSequence;box.replaceChildren(el('p','Loading account settings…'));
+  try{const state=await api('account');if(current!=='account'||seq!==accountSequence)return;box.replaceChildren();
     if(!state.password_change_available){notice(box,'Password change is not available from this dashboard. Ask the owner administrator to update the private deployment configuration.');return}
     box.append(el('h3','Change owner password'));
     notice(box,'Use a unique password. Changing it will invalidate this session. Sign in again with the new password.');
@@ -525,16 +637,17 @@ async function loadAccount(){
     form.onsubmit=async e=>{e.preventDefault();info.replaceChildren();
       if(fields.new_password.value!==fields.confirm_password.value){notice(info,'New password confirmation does not match.','warn-text');return}
       if(fields.new_password.value.length<min){notice(info,'Use at least '+min+' characters.','warn-text');return}
-      busy(submit,true,'Changing password…');try{
-        await api('account/change-password',{current_password:fields.current_password.value,new_password:fields.new_password.value});
+      const credentials={current_password:fields.current_password.value,new_password:fields.new_password.value};
+      accountBusy=true;busy(submit,true,'Changing password…');for(const f of Object.values(fields))f.disabled=true;show.disabled=true;try{
+        await api('account/change-password',credentials);
         for(const f of Object.values(fields))f.value='';
         location.replace('/');
-      }catch(err){for(const f of Object.values(fields))f.value='';notice(info,err.message,'warn-text')}finally{busy(submit,false)}
+      }catch(err){for(const f of Object.values(fields))f.value='';notice(info,err.message,'warn-text')}finally{accountBusy=false;busy(submit,false);for(const f of Object.values(fields))f.disabled=false;show.disabled=false}
     };
-  }catch(err){box.replaceChildren(el('p','Account settings unavailable: '+err.message),button('Retry',loadAccount))}
+  }catch(err){if(current==='account'&&seq===accountSequence)box.replaceChildren(el('p','Account settings unavailable: '+err.message),button('Retry',loadAccount))}
 }
-$('refresh').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Refreshing…');try{await refreshStats();if(configs[current])await loadRecords(current);else if(current==='analytics')await loadAnalytics();else if(current==='onboarding')await loadOnboarding();else if(current==='account')await loadAccount()}finally{busy(b,false)}};
-$('logout').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Signing out…');try{const res=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',credentials:'same-origin'});if(!res.ok)throw Error('Sign out failed');location.replace('/')}catch(err){message(err.message);busy(b,false)}};
+$('refresh').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Refreshing…');try{await refreshStats();if(configs[current])await loadRecords(current);else if(current==='analytics')await loadAnalytics();else if(current==='onboarding')await loadOnboarding();else if(current==='account')await loadAccount();else if(current==='reminders')await loadReminders()}finally{busy(b,false)}};
+$('logout').onclick=async e=>{if(accountBusy){message('Please wait while your password change is in progress.');return}const b=e.currentTarget;busy(b,true,'Signing out…');try{const res=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',credentials:'same-origin'});if(!res.ok)throw Error('Sign out failed');location.replace('/')}catch(err){message(err.message);busy(b,false)}};
 showPage('companies');refreshStats();
 </script>
 </body>

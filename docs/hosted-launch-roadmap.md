@@ -99,15 +99,17 @@ enough. A pricing decision must not drive an unsafe shortcut.
 
 ## 3. Password change, forgotten password and account recovery
 
-Until real recovery is implemented, the pilot uses its administrator's secure
-secret-management workflow; it does not have an in-app forgot-password link
-that can reset a user's password. The Show/Hide control remains only a local
-browser convenience. The standalone `revora.hosted_credentials` helper supports
-single-owner rotation with a salted PBKDF2 verifier and monotonic generation;
-it requires a separate `REVORA_SESSION_SECRET` (a random, independent key, at
-least 32 bytes). Merely changing a Vercel owner-password variable no longer
-resets an existing custom database verifier. Never fall back to a disclosed
-bootstrap password on a storage or verifier error.
+Until verified-identity recovery is implemented, the pilot uses its administrator's
+secure secret-management workflow. The standalone `revora.hosted_credentials`
+helper supports single-owner rotation with a salted PBKDF2 verifier and monotonic
+generation, plus an optional **administrator-provisioned, one-time** recovery
+token. This is not customer self-service identity recovery, and it never sends
+passwords, reset links or email. The Show/Hide control remains only a local
+browser convenience. Rotation and recovery require a separate
+`REVORA_SESSION_SECRET` (a random, independent key, at least 32 bytes). Merely
+changing a Vercel owner-password variable no longer resets an existing custom
+database verifier. Never fall back to a disclosed bootstrap password on a
+storage or verifier error.
 
 **Before making in-app rotation available to customer data**, retire or restrict
 direct access to obsolete Vercel deployments that still authenticate the old
@@ -116,20 +118,56 @@ alias. Rotate exposed passwords/session credentials as appropriate; verify the
 current and formerly served URLs actually reject old credentials. A production
 alias switch alone does not prove immutable old deployments are inaccessible.
 
-Administrator recovery is intentionally not an HTTP or MCP endpoint. If the
-owner loses the custom password, first verify ownership independently in the
-project's Vercel and Turso administration surfaces, target only the known
-workspace database, back it up securely and schedule a controlled maintenance
-window. Rotate the independent session secret and generate a fresh unique
-bootstrap password privately; then an authorized administrator may reset the
-singleton custom verifier in the correct database. Resume service only with
-the new deployment configuration and confirm that old cookies/passwords are
-rejected, the fresh owner login works, and the newly enrolled verifier overrides
-bootstrap authentication again. Rotating the session secret is mandatory if
-resetting the credential generation to zero. Never expose this procedure as a
-public self-service reset or silently delete the credential record in an app
-request. Recovery involving customer data requires explicit owner approval,
-backup/restore validation and a documented audit record.
+### Pilot administrator one-time recovery
+
+Recovery is OFF by default. Only enable it for the known owner and exact Vercel
+project/database, after independently verifying administration access:
+
+1. Verify the deployment includes the tested, token-protected recovery route
+   and the database supports explicit transactions. Confirm an independent
+   production `REVORA_SESSION_SECRET` is already safely configured and that old
+   deployment URLs cannot bypass new authentication.
+2. Generate a fresh independently random token of at least 32 printable ASCII
+   characters with a trusted private password manager (a 32-byte random
+   URL-safe token is suitable). It must not equal the owner password, agent
+   token or session secret. Do not use an existing password, send the token in
+   chat/email, include it in source, paste it into a terminal that logs commands,
+   or put it into a recovery URL.
+3. In the verified Vercel project's Production environment variables, add
+   `REVORA_RECOVERY_TOKEN` as a **sensitive, write-only** secret using the fresh
+   token. Keep access restricted to the administrator and redeploy the tested
+   version. The real app must treat a missing, invalid or consumed token as
+   unavailable. Do not set this token in Preview or a shared test deployment.
+4. If the account recovery page is available, the administrator enters the
+   token and chosen new password directly into the first-party HTTPS form. It
+   posts JSON to a same-origin, origin-checked endpoint; no recovery token or
+   password may appear in a URL, response, analytics, log or audit payload.
+   No MCP tool may recover the owner password. No email is sent.
+5. Recovery compares the token in constant time, writes only a SHA-256 token
+   digest receipt (unique across all prior tokens) and a new salted verifier,
+   increments the credential generation, and atomically commits both records
+   on the same DB connection. A duplicate, stale generation, or failed write
+   cannot consume a token without changing credentials, and a successful token
+   cannot be used again. The UI requires a fresh login; old cookie generations
+   and the old password fail. Do not automatically retry ambiguous database
+   failures: check whether the token was consumed and the new login works.
+6. Verify the new login, old-password rejection and session invalidation, then
+   remove `REVORA_RECOVERY_TOKEN` from Vercel and redeploy to close the recovery
+   surface. Retain the digest receipts (not the raw token) so accidental
+   reconfiguration of an old token cannot authorize a second reset. Remove the
+   raw token from temporary private storage once it is consumed. Never restore
+   a database snapshot that predates consumption while an old recovery token
+   remains configured; revoke the token and rotate session credentials before
+   restoring. A receipt status must not reveal the digest or other credentials.
+
+If the database is corrupt/unavailable, recovery fails closed rather than
+falling back to the old bootstrap password. A manual control-plane recovery
+requires a secure backup, verified administration access and an explicit
+maintenance window; no public self-service reset or silent verifier deletion
+is supported. Rotating the session secret is mandatory if a controlled
+administrator procedure resets the credential generation to zero. Recovery
+involving customer data requires explicit owner approval, backup/restore
+validation and a documented audit record.
 
 Prefer a managed identity service with verified-email, MFA, recovery controls,
 revocable sessions and audited callbacks, once its access, cost and terms are
@@ -146,20 +184,39 @@ approved. An alternative first-party implementation needs the following:
   failures across stateless instances, rotate/reset authentication state, revoke
   existing sessions and recovery tokens, and record an audit event. Do not put
   passwords, hashes, reset tokens or credential payloads into app/edge logs.
-* Before public customer signup or production hardening, enforce persistent
-  rate limits **before** computing a costly password KDF. Serverless instances
-  need a shared, atomic limiter (or an approved edge protection service), not
-  per-process counters. Derive client identity from a documented trusted
-  Vercel/edge signal only; do not trust caller-supplied `X-Forwarded-For` or
-  arbitrary headers. Use keyed/hmac-hashed, normalized client and account
-  buckets with short retention instead of storing raw IP addresses. Apply
-  bounded per-client retry budgets and progressive backoff, plus risk-based
-  account controls that cannot globally lock a single-owner account merely
-  because another client submits guesses. Cap body length and KDF concurrency;
-  return a generic 429/retry response without revealing account details. Test
-  multiple instances, spoofed identity headers, shared networks/NAT, abuse
-  across clients, limiter unavailability and safe owner recovery. Do not
-  enable a paid edge plan or identity provider without owner approval.
+* The standalone `revora.hosted_auth_limits` helper implements a shared,
+  atomic per-client budget to reserve an attempt **before** computing a costly
+  password KDF: 15 attempts per 10-minute fixed window for each of login and
+  Basic authentication, and 8 for recovery. Successful credential proof can
+  refund exactly its own reservation, not earlier failures or a later window.
+  Ordinary authenticated session-cookie requests and agent bearer requests
+  must not spend this budget. When `VERCEL=1`, the helper trusts exactly one
+  edge-overwritten `x-vercel-forwarded-for` IP and rejects an absent/ambiguous
+  identity; it never accepts ordinary caller-supplied forwarding headers.
+  Outside Vercel, use the trusted ASGI peer and ensure the web server itself
+  does not rewrite the peer from untrusted proxy headers. Client digests are
+  HMACed under the independent session secret, domain-separated by purpose,
+  with one row per client/purpose, saturated counters and bounded pruning of
+  rows older than two windows on subsequent requests. No raw IP, secret or
+  forwarding header is stored; public outcomes contain only safe status and
+  retry delay. Missing production identity/session key or unavailable storage
+  fails closed. A local-only explicit fixture opt-out must never be set in a
+  deployed customer app. Verify the limiter through the real Vercel entrypoint
+  and schema before claiming it protected; a local test is not that proof.
+* This single-client fixed-window limiter is not sufficient to characterize
+  a market-ready identity system: distributed IP rotation, IPv6 rotation,
+  near-boundary bursts, shared NAT, idle-row retention and deliberate resource
+  exhaustion still need threat testing. It intentionally avoids an account-
+  wide owner lockout, and does not impose a hard global row cap that could deny
+  unrelated legitimate clients; expiry and bounded pruning control retention,
+  not a distributed attack's instantaneous cardinality. Before opening
+  customer signup, add approved edge abuse/traffic controls, bounded KDF
+  concurrency, risk-based identity controls and MFA, while preserving safe
+  owner recovery. Cap body length and use generic 429/retry responses without
+  revealing account details. Test multiple instances, spoofed identity headers,
+  shared networks/NAT, distributed abuse, limiter unavailability and safe owner
+  recovery. Do not enable a paid edge plan or identity provider without owner
+  approval.
 * Request recovery only for a verified login identity; respond with the same
   message and status whether an account exists or not. Enforce per-account and
   per-client rate limits, CAPTCHA/abuse mitigation as appropriate, short TTL and

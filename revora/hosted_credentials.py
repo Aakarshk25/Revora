@@ -4,8 +4,10 @@ This additive hosted-only table does not alter the local Revora migrations.
 The Vercel owner password is used only until the first successful in-app
 change. After that, only a salted, bounded PBKDF2 verifier is accepted. The
 session signing key is separate from the password, and every password change
-atomically increments the session generation. No email, reset-token service,
-credential endpoint, or remote write is triggered by importing this module.
+atomically increments the session generation. An optional administrator-
+provisioned one-time recovery token consumes only its digest in the same
+transaction as rotation. No email, credential endpoint, or remote write is
+triggered by importing this module.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ import hmac
 import os
 import secrets
 import time
+import weakref
 
 from revora.state import StateManager
 
@@ -22,12 +25,15 @@ from revora.state import StateManager
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_BYTES = 1024
 MIN_SESSION_SECRET_BYTES = 32
+MIN_RECOVERY_TOKEN_LENGTH = 32
 SESSION_TTL = 8 * 60 * 60
 MAX_GENERATION = 2**63 - 1
 KDF_ALGORITHM = "pbkdf2-sha256-v1"
 KDF_ITERATIONS = 600_000
 SALT_BYTES = 32
 DIGEST_BYTES = 32
+CREDENTIAL_DB_TIMEOUT = 8.0
+_LOCKS = weakref.WeakKeyDictionary()
 
 _TABLE = "hosted_owner_credential"
 _SCHEMA = f"""
@@ -38,6 +44,14 @@ CREATE TABLE IF NOT EXISTS {_TABLE} (
     verifier_hex TEXT NOT NULL,
     generation INTEGER NOT NULL CHECK (generation >= 1),
     changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+_RECOVERY_TABLE = "hosted_owner_recovery_receipt"
+_RECOVERY_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS {_RECOVERY_TABLE} (
+    token_digest TEXT PRIMARY KEY CHECK (length(token_digest) = 64),
+    generation INTEGER NOT NULL CHECK (generation >= 1),
+    consumed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 )
 """
 
@@ -125,6 +139,22 @@ def session_secret() -> str:
     return value
 
 
+def _recovery_token() -> str:
+    """Return the write-only administrator token, or empty if unsafe/absent.
+
+    Length checks are safety floors, not an entropy test. Administrators must
+    generate a fresh independently random token; it is not a user password.
+    """
+    value = os.environ.get("REVORA_RECOVERY_TOKEN", "")
+    secret = session_secret()
+    if (not secret or len(value) < MIN_RECOVERY_TOKEN_LENGTH or _password_bytes(value) is None or
+            not value.isascii() or any(ord(c) < 33 or ord(c) > 126 for c in value) or
+            _same(value, os.environ.get("REVORA_OWNER_PASSWORD", "")) or
+            _same(value, os.environ.get("REVORA_AGENT_TOKEN", "")) or _same(value, secret)):
+        return ""
+    return value
+
+
 def _decode_fixed_hex(value, length: int) -> bytes:
     if not isinstance(value, str) or len(value) != length * 2:
         raise ValueError("Invalid stored credential")
@@ -134,6 +164,16 @@ def _decode_fixed_hex(value, length: int) -> bytes:
     return raw
 
 
+def _lock(s: StateManager):
+    # Native/libSQL drivers may busy-wait when two worker connections issue
+    # writes on the same local event loop. Serialize only short connection
+    # sections (never password KDF work) to avoid that contention. SQL CAS,
+    # primary keys and transactions still enforce correctness independently
+    # across event loops, processes and serverless instances.
+    path = getattr(s, "db_path", id(s))
+    return _LOCKS.setdefault(asyncio.get_running_loop(), weakref.WeakValueDictionary()).setdefault(path, asyncio.Lock())
+
+
 async def owner_credential_state(s: StateManager) -> OwnerCredentialState:
     """Read the singleton verifier; bootstrap only if there is genuinely no row.
 
@@ -141,7 +181,7 @@ async def owner_credential_state(s: StateManager) -> OwnerCredentialState:
     An unavailable DB must never re-enable an old deployment password.
     """
     try:
-        async with s._connect() as db:
+        async with asyncio.timeout(CREDENTIAL_DB_TIMEOUT), _lock(s), s._connect() as db:
             async with db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
                                   (_TABLE,)) as cursor:
                 exists = await cursor.fetchone()
@@ -211,9 +251,25 @@ def _validate_new_password(new: str, current: str) -> bytes:
         raise CredentialChangeError("invalid_new", "Use a new password of at least 8 characters without control characters")
     if (new.casefold() in _COMMON or len(set(new)) == 1 or
             _same(new, current) or _same(new, os.environ.get("REVORA_OWNER_PASSWORD", "")) or
-            _same(new, os.environ.get("REVORA_AGENT_TOKEN", "")) or _same(new, session_secret())):
+            _same(new, os.environ.get("REVORA_AGENT_TOKEN", "")) or _same(new, session_secret()) or
+            _same(new, os.environ.get("REVORA_RECOVERY_TOKEN", ""))):
         raise CredentialChangeError("invalid_new", "Choose a distinct, strong new password")
     return raw
+
+
+async def _write_verifier(db, state: OwnerCredentialState, salt: bytes, digest: bytes,
+                          generation: int) -> int:
+    """Generation-guarded write on the caller's connection/transaction."""
+    args = (KDF_ALGORITHM, salt.hex(), digest.hex(), generation)
+    if state.generation == 0:
+        cursor = await db.execute(f"""INSERT INTO {_TABLE}
+            (id, algorithm, salt_hex, verifier_hex, generation) VALUES (1,?,?,?,?)
+            ON CONFLICT(id) DO NOTHING""", args)
+    else:
+        cursor = await db.execute(f"""UPDATE {_TABLE}
+            SET algorithm=?, salt_hex=?, verifier_hex=?, generation=?, changed_at=CURRENT_TIMESTAMP
+            WHERE id=1 AND generation=?""", (*args, state.generation))
+    return cursor.rowcount
 
 
 async def change_owner_password(s: StateManager, current: str, new: str) -> int:
@@ -238,24 +294,116 @@ async def change_owner_password(s: StateManager, current: str, new: str) -> int:
     salt = secrets.token_bytes(SALT_BYTES)
     try:
         digest = await asyncio.to_thread(_derive, raw, salt)
-        async with s._connect() as db:
-            args = (KDF_ALGORITHM, salt.hex(), digest.hex(), generation)
-            if state.generation == 0:
-                # The singleton primary key protects the bootstrap -> managed
-                # transition from racing requests on different invocations.
-                cursor = await db.execute(f"""INSERT INTO {_TABLE}
-                    (id, algorithm, salt_hex, verifier_hex, generation) VALUES (1,?,?,?,?)
-                    ON CONFLICT(id) DO NOTHING""", args)
-            else:
-                cursor = await db.execute(f"""UPDATE {_TABLE}
-                    SET algorithm=?, salt_hex=?, verifier_hex=?, generation=?, changed_at=CURRENT_TIMESTAMP
-                    WHERE id=1 AND generation=?""", (*args, state.generation))
-            affected = cursor.rowcount
+        async with asyncio.timeout(CREDENTIAL_DB_TIMEOUT), _lock(s), s._connect() as db:
+            # The singleton primary key protects the bootstrap -> managed
+            # transition from racing requests on different invocations.
+            affected = await _write_verifier(db, state, salt, digest, generation)
             await db.commit()
     except Exception:
         raise CredentialStorageError() from None
     if affected != 1:
         raise CredentialChangeError("conflict", "Credentials changed concurrently; sign in again and retry")
+    return generation
+
+
+async def _recovery_receipt_exists(s: StateManager, token_digest: str) -> bool:
+    """Initialize only the additive receipt table and check a token digest."""
+    try:
+        async with asyncio.timeout(CREDENTIAL_DB_TIMEOUT), _lock(s), s._connect() as db:
+            async with db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                  (_RECOVERY_TABLE,)) as cursor:
+                exists = await cursor.fetchone()
+            if not exists:
+                await db.execute(_RECOVERY_SCHEMA)
+                await db.commit()
+            async with db.execute(f"SELECT 1 FROM {_RECOVERY_TABLE} WHERE token_digest=?",
+                                  (token_digest,)) as cursor:
+                return await cursor.fetchone() is not None
+    except Exception:
+        raise CredentialStorageError() from None
+
+
+async def recovery_available(s: StateManager) -> bool:
+    """Safe UI flag only. Never return the token, its digest or verifier.
+
+    Missing, invalid, used or unavailable recovery state is false; do not make
+    a public caller distinguish a storage failure from disabled recovery.
+    The actual recovery POST validates the token again and is transactional.
+    """
+    configured = _recovery_token()
+    if not configured:
+        return False
+    try:
+        # Detect stored-credential corruption too, without computing a costly
+        # KDF in a public status read.
+        await owner_credential_state(s)
+        receipt = hashlib.sha256(configured.encode("ascii")).hexdigest()
+        return not await _recovery_receipt_exists(s, receipt)
+    except CredentialStorageError:
+        return False
+
+
+def _invalid_recovery() -> CredentialChangeError:
+    # Invalid and already-consumed tokens intentionally have the same error.
+    return CredentialChangeError("invalid_recovery", "Recovery token is invalid or already used")
+
+
+async def recover_owner_password(s: StateManager, token: str, new: str) -> int:
+    """Consume one independently provisioned token and rotate owner password.
+
+    Both receipt insertion and the credential generation CAS are in the same
+    explicit DB transaction. A replay, concurrent change, failed verifier
+    write, or storage error rolls back the entire transaction. A successful
+    return invalidates older cookie generations; the caller clears the current
+    cookie and requires a new login. No reset links or outbound email exist.
+    """
+    configured = _recovery_token()
+    if not configured:
+        raise CredentialChangeError("not_configured", "Administrator recovery is not configured")
+    if not _same(token, configured):
+        raise _invalid_recovery()
+    receipt = hashlib.sha256(configured.encode("ascii")).hexdigest()
+    # Fast replay rejection before spending CPU on a password KDF. The unique
+    # receipt insertion below is the authoritative race-safe replay gate.
+    if await _recovery_receipt_exists(s, receipt):
+        raise _invalid_recovery()
+    state = await owner_credential_state(s)
+    raw = _validate_new_password(new, configured)
+    if state.configured:
+        # If an administrator accidentally reuses the *custom* password as
+        # the recovery token, recovery must be disabled for that token as well.
+        if await verify_owner_password(s, configured, credential_state=state):
+            raise CredentialChangeError("not_configured", "Recovery token must be independent of the owner password")
+        if await verify_owner_password(s, new, credential_state=state):
+            raise CredentialChangeError("invalid_new", "Choose a distinct, strong new password")
+    if state.generation >= MAX_GENERATION:
+        raise CredentialStorageError()
+    generation = state.generation + 1
+    salt = secrets.token_bytes(SALT_BYTES)
+    try:
+        digest = await asyncio.to_thread(_derive, raw, salt)
+        async with asyncio.timeout(CREDENTIAL_DB_TIMEOUT), _lock(s), s._connect() as db:
+            # Use a write transaction on this very connection. Do not fall
+            # back to separate commits if a remote backend rejects BEGIN.
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                inserted = await db.execute(f"""INSERT INTO {_RECOVERY_TABLE}
+                    (token_digest, generation) VALUES (?,?)
+                    ON CONFLICT(token_digest) DO NOTHING""", (receipt, generation))
+                if inserted.rowcount != 1:
+                    raise _invalid_recovery()
+                if await _write_verifier(db, state, salt, digest, generation) != 1:
+                    raise CredentialChangeError("conflict", "Credentials changed concurrently; retry recovery")
+                await db.commit()
+            except BaseException:
+                # Even expected replay/CAS errors release the transaction. A
+                # rollback error is not safe to retry implicitly.
+                await db.rollback()
+                raise
+    except CredentialChangeError:
+        raise
+    except Exception:
+        raise CredentialStorageError() from None
     return generation
 
 

@@ -1,0 +1,58 @@
+name: Hosted Revora QA
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hosted-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev]'
+      - name: Install browser for real UI acceptance
+        run: python -m playwright install --with-deps chromium
+      - name: Set browser executable
+        run: |
+          python - <<'PY2' >> "$GITHUB_ENV"
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p: print('REVORA_UI_CHROMIUM_PATH='+p.chromium.executable_path)
+          PY2
+      - name: Hosted regression, domain and UI tests
+        run: python -m pytest -q tests/test_hosted_*.py
+  production-smoke:
+    if: github.event_name == 'push' && github.repository == 'Aakarshk25/Revora'
+    needs: hosted-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for matching Vercel build and verify without credentials
+        env:
+          REVORA_BASE_URL: https://revora-hosted-pilot.vercel.app
+        run: |
+          python - <<'PY'
+          import json, os, time, urllib.request, urllib.error
+          base = os.environ['REVORA_BASE_URL']; expected = os.environ['GITHUB_SHA']
+          def read(path, method='GET'):
+              request=urllib.request.Request(base+path, method=method, headers={'Cache-Control':'no-cache'})
+              try:
+                  with urllib.request.urlopen(request,timeout=20) as r: return r.status,r.read()
+              except urllib.error.HTTPError as e: return e.code,e.read()
+          for attempt in range(18):
+              try:
+                  status,body=read('/health')
+                  h=json.loads(body)
+                  if status==200 and h.get('status')=='ok' and h.get('mode')=='draft-only' and h.get('database',{}).get('status')=='connected' and h.get('release')==expected: break
+              except (OSError, ValueError): pass
+              time.sleep(10)
+          else: raise SystemExit('Matching healthy Vercel commit not ready')
+          assert read('/')[0]==200
+          assert read('/api/summary')[0]==401
+          assert read('/mcp/','POST')[0]==401
+          print('Matching deployment is healthy; private API and MCP reject unauthenticated access.')
+          PY

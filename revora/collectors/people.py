@@ -18,6 +18,7 @@ Each person comes back as a dict:
 """
 
 import html as html_lib
+from itertools import islice
 import json
 import re
 from urllib.parse import unquote, urljoin, urlparse
@@ -398,12 +399,52 @@ def drop_quoted(html: str) -> str:
     the business's own staff."""
     html = _STATUS_LINK.sub(" ", html or "")
     out, pos = [], 0
-    for n, m in enumerate(_QUOTED_CLASS.finditer(html)):
-        if n >= MAX_QUOTES:
-            break
+    matches = list(islice(_QUOTED_CLASS.finditer(html), MAX_QUOTES))
+    # Share the bounded same-tag scan between overlapping candidate windows.
+    # Deeply nested quoted elements otherwise rescan the same thousands of
+    # characters for each candidate, even when no candidate closes in range.
+    by_tag = {}
+    for m in matches:
+        tag = m.group(1).lower()
+        if tag not in _VOID_TAGS:
+            by_tag.setdefault(tag, []).append(m.start())
+    ends = {}
+    for tag, starts in by_tag.items():
+        pattern = re.compile(rf"(?i)<(/?){re.escape(tag)}\b[^>]*?(/?)>")
+        groups = []
+        for start in starts:
+            if groups and start < groups[-1][-1] + MAX_QUOTE_CHARS:
+                groups[-1].append(start)
+            else:
+                groups.append([start])
+        for group in groups:
+            if len(group) == 1:
+                ends[group[0]] = _close_of(html, group[0], tag)
+                continue
+            target = set(group)
+            stack = []
+            seen = set()
+            for element in pattern.finditer(html, group[0], min(len(html), group[-1] + MAX_QUOTE_CHARS)):
+                start = element.start()
+                if element.group(2):
+                    continue
+                if not element.group(1):
+                    stack.append(start)
+                    if start in target:
+                        seen.add(start)
+                elif stack:
+                    opening = stack.pop()
+                    if opening in target and element.end() <= opening + MAX_QUOTE_CHARS:
+                        ends[opening] = element.end()
+            for start in target:
+                # Default to retaining unclosed sections. Fall back to the
+                # original bounded matcher for unusual/self-closing markup.
+                if start not in ends:
+                    ends[start] = start if start in seen else _close_of(html, start, tag)
+    for m in matches:
         if m.start() < pos or m.group(1).lower() in _VOID_TAGS:
             continue
-        end = _close_of(html, m.start(), m.group(1))
+        end = ends[m.start()]
         if end <= m.start():
             continue    # a whole section that merely contains reviews, not one quote
         out.append(html[pos:m.start()])

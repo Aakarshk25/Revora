@@ -1,0 +1,95 @@
+"""Launch workflow through the real owner and agent API; no outbound mail."""
+from tests.test_hosted_pilot import client, auth
+from revora import hosted_discovery, hosted_verification
+
+
+def fixture_lead(i):
+    site=f'https://clinic{i}.example.org/'
+    return {'name':f'Example Dental {i}','website':site,'email':f'info{i}@clinic{i}.example.org','location':'Bengaluru','industry':'dental clinics','category':'dental_clinic','source_url':site,'listing_source':'https://explore.overturemaps.org/','listing_id':f'fixture-{i}','listing_release':'fixture','listing_license':'CDLA-Permissive-2.0','license_url':'https://cdla.dev/permissive-2-0/','source_dataset':'fixture','email_source_url':site,'email_evidence':'website_confirmed','email_verified':False,'email_status':'unverified'}
+
+
+def test_discovery_and_safe_save(client,monkeypatch):
+    leads=[fixture_lead(i) for i in range(20)]
+    async def mock(industry,city,limit):
+        assert industry=='dental clinics' and city=='Bengaluru' and limit==20
+        return {'leads':leads,'found':20,'configured':True,'sending_enabled':False}
+    monkeypatch.setattr(hosted_discovery,'discover_leads',mock)
+    data={'industry':'dental clinics','city':'Bengaluru','limit':20}
+    assert client.post('/api/discovery/search',json=data).status_code==401
+    assert client.post('/api/discovery/search',headers=auth(),json=data).status_code==403
+    found=client.post('/api/discovery/search',headers=auth('owner'),json=data).json()
+    assert len(found['leads'])==20 and found['sending_enabled'] is False
+    five={'leads':found['leads'][:5]}
+    assert client.post('/api/discovery/save',headers=auth(),json=five).status_code==403
+    saved=client.post('/api/discovery/save',headers=auth('owner'),json=five)
+    assert saved.status_code==200,saved.text
+    assert saved.json()['created']==5 and saved.json()['sending_enabled'] is False
+    repeat=client.post('/api/discovery/save',headers=auth('owner'),json=five).json()
+    assert repeat['duplicate']==5 and repeat['created']==0
+    assert client.get('/api/summary',headers=auth()).json()['companies']==5
+    assert client.get('/api/summary',headers=auth()).json()['contacts']==5
+    contacts=client.get('/api/contacts',headers=auth()).json()
+    assert all(c['verification_status']=='unverified' and c['source_url'].startswith('https://') for c in contacts)
+
+
+def test_crud_review_csv_analytics_and_approval_isolated(client,monkeypatch):
+    owner=auth('owner')
+    c=client.post('/api/companies',headers=owner,json={'name':'Test Company','website':'https://test.example.org','location':'Bengaluru'}).json()['id']
+    p=client.post('/api/contacts',headers=owner,json={'company_id':c,'email':'info@test.example.org','phone':'+91 1234567890','whatsapp':'+91 1234567890'}).json()['id']
+    assert client.get('/api/records/contacts',headers=auth()).status_code==403
+    listed=client.get('/api/records/contacts?q=info&page_size=1',headers=owner).json(); assert listed['total']==1 and listed['items'][0]['whatsapp']
+    async def check(email,resolver=None):
+        return {'verification_status':'domain_valid_mailbox_unconfirmed','verification_reason':'Mock public domain routing','verification_checked_at':'2026-12-28T00:00:00+00:00','mailbox_confirmed':False}
+    monkeypatch.setattr(hosted_verification,'check_email',check)
+    assert client.post('/api/contacts/'+p+'/verify',headers=auth(),json={}).status_code==403
+    verify=client.post('/api/contacts/'+p+'/verify',headers=owner,json={})
+    assert verify.status_code==200 and verify.json()['mailbox_confirmed'] is False
+    assert client.get('/api/contacts',headers=owner).json()[0]['verification_status']=='domain_valid_mailbox_unconfirmed'
+    a=client.post('/api/campaigns',headers=owner,json={'name':'Draft QA'}).json()['id']
+    d=client.post('/api/drafts',headers=auth(),json={'prospect_id':p,'campaign_id':a,'subject':'Test subject','body':'No email sent'}).json()['id']
+    assert client.post('/api/drafts/'+d+'/approve',headers=auth(),json={}).status_code==403
+    approval=client.post('/api/drafts/'+d+'/approve',headers=owner,json={}).json()
+    assert approval['status']=='approved_draft_only' and approval['sent'] is False
+    assert client.get('/api/analytics',headers=owner).json()['totals']['approved']==1
+    hist=client.get('/api/drafts/'+d+'/history',headers=owner);assert hist.status_code==200
+    edit=client.patch('/api/records/drafts/'+d,headers=owner,json={'subject':'Edited'});assert edit.status_code==200 and edit.json()['status']=='pending_review'
+    assert client.delete('/api/records/companies/'+c,headers=owner).status_code==409
+    assert client.post('/api/import/companies',headers=owner,json={'csv_text':'name,website\nImported,https://imported.example.org\n'}).json()['created']==1
+    exp=client.get('/api/export/companies',headers=owner);assert exp.status_code==200 and 'Imported' in exp.text
+    assert client.get('/api/export/companies',headers=auth()).status_code==403
+    assert client.get('/api/onboarding',headers=owner).status_code==200
+    assert client.post('/api/sending/start',headers=owner,json={}).status_code==404
+
+
+def test_owner_can_generate_source_based_review_only_draft(client):
+    owner=auth('owner')
+    c=client.post('/api/companies',headers=owner,json={'name':'Example Dental','website':'https://clinic.example.org','industry':'Dental','location':'Bengaluru'}).json()['id']
+    p=client.post('/api/contacts',headers=owner,json={'company_id':c,'email':'info@clinic.example.org'}).json()['id']
+    ca=client.post('/api/campaigns',headers=owner,json={'name':'Test campaign'}).json()['id']
+    data={'campaign_id':ca,'prospect_ids':[p],'offer':'a patient-enquiry workflow review'}
+    assert client.post('/api/drafts/generate',headers=auth(),json=data).status_code==403
+    gen=client.post('/api/drafts/generate',headers=owner,json=data)
+    assert gen.status_code==200 and gen.json()['created']==1 and not gen.json()['sending_enabled']
+    draft=client.get('/api/drafts',headers=owner).json()[0]
+    assert 'Example Dental' in draft['body'] and 'Bengaluru' in draft['body'] and draft['status']=='pending_review'
+    assert client.post('/api/drafts/generate',headers=owner,json=data).json()['error']==1
+
+
+def test_owner_password_change_revokes_sessions(client,monkeypatch):
+    from tests.test_hosted_pilot import OWNER
+    monkeypatch.setenv('REVORA_SESSION_SECRET','s'*48)
+    origin={'Origin':'http://testserver'}
+    assert client.post('/login',headers=origin,json={'username':'owner','password':OWNER}).status_code==200
+    assert client.get('/api/account').json()['password_change_available'] is True
+    old=client.cookies.get('revora_session')
+    assert client.post('/api/account/change-password',headers=auth(),json={'current_password':OWNER,'new_password':'unique_new_password_123'}).status_code==403
+    changed=client.post('/api/account/change-password',headers=origin,json={'current_password':OWNER,'new_password':'unique_new_password_123'})
+    assert changed.status_code==200,changed.text
+    assert client.get('/api/summary').status_code==401
+    client.cookies.set('revora_session',old)
+    assert client.get('/api/summary').status_code==401
+    client.cookies.clear()
+    assert client.post('/login',headers=origin,json={'username':'owner','password':OWNER}).status_code==401
+    assert client.post('/login',headers=origin,json={'username':'owner','password':'unique_new_password_123'}).status_code==200
+    assert client.get('/api/summary').status_code==200
+    assert client.get('/privacy').status_code==200 and client.get('/terms').status_code==200

@@ -64,3 +64,5 @@ sellbird.yaml
 sellbird.local.yaml
 sellbird.local.yaml.*
 sellbird.yaml.*
+.vercel
+.env*

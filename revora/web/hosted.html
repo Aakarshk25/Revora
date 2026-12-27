@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Revora | Hosted</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b111c;--panel:#121e30;--line:#2a3b51;--muted:#a9b9ce;--ink:#ecf3fd;--accent:#72dec7;--warn:#ffd39a;--soft:#152a3b;--red:#f4a9a9}
+    *{box-sizing:border-box}
+    body{margin:0;background:radial-gradient(ellipse at 15% 0%,#12312e 0%,var(--bg) 45%);font:15px/1.6 system-ui,sans-serif;color:var(--ink)}
+    main{max-width:1240px;margin:auto;padding:20px 14px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+    h1{font-size:34px;letter-spacing:-1.6px;line-height:1.1;margin:10px 0 6px}h2{font-size:20px;margin:0 0 12px}h3{font-size:16px;margin:0 0 8px}
+    p{margin:7px 0;overflow-wrap:anywhere}small,.muted{color:var(--muted)}a{color:var(--accent);overflow-wrap:anywhere}code{overflow-wrap:anywhere;white-space:normal}
+    .badge{display:inline-block;border:1px solid #39786b;background:#12352e;border-radius:40px;padding:5px 13px;color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.035em}
+    .section-kicker{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.09em;margin:0 0 8px;font-weight:700}
+    .cards,.status-grid,.metrics{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0}
+    .card,.pane,.record,.status-card,.metric{min-width:0;background:var(--panel);border:1px solid var(--line);padding:14px;border-radius:14px}
+    .card b,.metric b{font-size:27px;line-height:1.25;display:block;color:var(--accent);overflow-wrap:anywhere}
+    .status-grid{grid-template-columns:minmax(0,1fr)}
+    .status-card{background:linear-gradient(125deg,#142a35,var(--panel) 65%)}
+    .status-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between;margin-bottom:9px}
+    .status-head strong{font-size:16px}
+    .status-pill{display:inline-block;padding:2px 9px;border:1px solid var(--line);border-radius:16px;background:var(--soft);font-size:12px;font-weight:650;color:var(--muted);overflow-wrap:anywhere}
+    .status-pill.good{color:var(--accent);border-color:#39786b;background:#12352e}
+    .status-pill.warning{color:var(--warn);border-color:#775638;background:#392d26}
+    .status-pill.error{color:var(--red);border-color:#75484e;background:#39272e}
+    .key-value{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:5px 9px;font-size:13px;margin:0}
+    .key-value dt{color:var(--muted)}.key-value dd{margin:0;overflow-wrap:anywhere;text-align:right}
+    nav{display:flex;gap:7px;flex-wrap:wrap;margin:18px 0}
+    button,input,select,textarea{font:inherit;border-radius:8px;max-width:100%}
+    button{cursor:pointer;border:1px solid var(--line);padding:9px 13px;background:#173046;color:var(--ink);min-height:42px}
+    nav button{flex:1 0 auto}nav button[aria-pressed="true"]{color:var(--accent);border-color:#4b9f90;background:#163d38;font-weight:700}
+    button.primary{background:var(--accent);color:#102621;font-weight:700;border-color:var(--accent)}
+    button.danger{color:var(--red);border-color:#75484e;background:#34252c}
+    button:hover:not(:disabled){filter:brightness(1.16)}button:disabled{opacity:.55;cursor:not-allowed}
+    button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+    .layout{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+    .pane form{display:grid;gap:11px}.record{margin:10px 0;overflow-wrap:anywhere;background:#142337}
+    .record strong{display:block;font-size:17px}.record p{white-space:pre-wrap;font-size:14px;margin:5px 0}.record .record-label{font-size:12px;color:var(--muted);display:block}
+    .record-actions,.row-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px;align-items:center}
+    .record-actions button{padding:7px 11px;font-size:13px}.record-actions .primary{font-size:13px}
+    input,select,textarea{width:100%;min-width:0;border:1px solid var(--line);padding:10px;background:#0b1522;color:var(--ink);min-height:44px}
+    textarea{min-height:105px;resize:vertical}label{color:var(--muted);font-size:13px;display:block}
+    label>input,label>textarea,label>select{display:block;margin-top:3px}input[type="checkbox"]{display:inline-block;width:20px;height:20px;min-height:0;flex-shrink:0;accent-color:var(--accent)}
+    input[type="file"]{font-size:13px;max-width:100%;overflow:hidden}
+    .check-row{display:flex;align-items:center;gap:8px;min-height:34px;font-size:14px;color:var(--ink)}
+    .toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;align-items:end;margin:0 0 12px}
+    .toolbar .full{grid-column:1/-1}.toolbar .row-actions{margin:0}
+    .pager{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;margin:12px 0}
+    .pager span{font-size:13px;color:var(--muted)}.pager button{font-size:13px}
+    .empty,.loading{padding:20px 8px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);text-align:center;margin-top:10px}
+    .error-text,.warn-text{color:var(--warn)}.success-text{color:var(--accent)}
+    .notice{padding:10px 12px;background:#0d2929;border:1px solid #2b5b55;border-radius:9px;margin:10px 0;color:#c7e9e1;font-size:14px}
+    #message{min-height:24px;color:var(--warn);overflow-wrap:anywhere;margin:5px 0;font-size:14px}
+    #message:not(:empty){padding:10px 12px;border:1px solid #755738;border-radius:9px;background:#2d2521;position:sticky;top:4px;z-index:3}
+    #message.success-text:not(:empty){background:#10342e;border-color:#377468;color:var(--accent)}
+    .hidden{display:none!important}.subsection{margin-top:18px}.details{margin:14px 0;padding:10px;border:1px solid var(--line);border-radius:10px}
+    summary{cursor:pointer;font-weight:650;font-size:14px;color:var(--ink);padding:5px 0}details[open]>summary{margin-bottom:10px}
+    .discovery-form{grid-template-columns:minmax(0,1fr)}.discovery-result{border-left:3px solid #39786b}
+    .discovery-result .title-row{display:flex;align-items:flex-start;gap:8px}.discovery-result .title-row label{flex:1}
+    .audit-entry{border-top:1px solid var(--line);font-size:13px;padding:10px 0;overflow-wrap:anywhere}
+    .audit-entry:first-child{border-top:0}.audit-entry small{display:block}
+    .steps{list-style:none;padding:0;margin:12px 0}.steps li{border:1px solid var(--line);border-radius:9px;padding:10px;margin:8px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .steps li .step-title{flex:1;min-width:120px}
+    footer{color:var(--muted);font-size:13px;margin:24px 0}
+    @media(min-width:680px){main{padding:26px}.cards{grid-template-columns:repeat(4,minmax(0,1fr))}.status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.discovery-form{grid-template-columns:repeat(3,minmax(0,1fr));align-items:end}.discovery-form .row-actions{grid-column:1/-1}}
+    @media(min-width:960px){h1{font-size:42px}.layout{grid-template-columns:minmax(275px,1fr) minmax(0,2fr);gap:18px}.pane,.card,.status-card,.metric{padding:18px}.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}nav button{flex:0 0 auto}}
+    @media(max-width:359px){main{padding:14px 10px}.pane,.record,.card,.status-card,.metric{padding:11px}.toolbar{grid-template-columns:minmax(0,1fr)}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div><small>AVENQEO AI / SALES WORKSPACE</small><h1>Revora</h1><div class="muted">Prospects, campaigns and human-reviewed drafts.</div></div>
+    <span class="badge">HOSTED PILOT • SENDING OFF</span>
+  </header>
+  <div id="message" role="status" aria-live="polite"></div>
+  <div class="cards" id="cards" aria-label="Workspace totals"></div>
+  <div class="status-grid" id="statuscards" aria-label="Service status">
+    <article class="status-card" id="database-status"><h3>Turso database</h3><p class="muted">Checking database…</p></article>
+    <article class="status-card" id="agent-status"><h3>AI agent</h3><p class="muted">Checking activity…</p></article>
+  </div>
+  <nav id="nav" aria-label="Workspace sections">
+    <button type="button" data-page="companies">Companies</button>
+    <button type="button" data-page="discovery">Discover leads</button>
+    <button type="button" data-page="contacts">Contacts</button>
+    <button type="button" data-page="campaigns">Campaigns</button>
+    <button type="button" data-page="drafts">Drafts</button>
+    <button type="button" data-page="analytics">Analytics</button>
+    <button type="button" data-page="onboarding">Setup checklist</button>
+    <button type="button" data-page="connect">Agent connection</button>
+    <button type="button" data-page="account">Account</button>
+    <button type="button" id="refresh">Refresh</button><button type="button" id="logout">Sign out</button>
+  </nav>
+
+  <section class="layout" id="workspace">
+    <div class="pane">
+      <h2 id="formtitle">New company</h2>
+      <p class="muted" id="formhint">Add a business manually. Save a source when available.</p>
+      <form id="form"></form>
+      <details id="draft-generator" class="details hidden">
+        <summary>Generate a personalized draft</summary>
+        <p class="muted">Use a source-based template with the saved company, location and your offer. No external AI generation or sending. Review and edit the draft before approving.</p>
+        <form id="generator-form">
+          <label>Campaign<select id="generator-campaign" required></select></label>
+          <label>Search contacts<input id="generator-search" type="search" maxlength="200" placeholder="Find a contact"></label>
+          <label>Contact<select id="generator-contact" required></select></label>
+          <label>Offer or service (10–1000 characters)<textarea id="generator-offer" required minlength="10" maxlength="1000" placeholder="For example: AI appointment booking and lead qualification for local businesses"></textarea></label>
+          <button type="submit" id="generate-draft" class="primary">Generate draft</button>
+          <div id="generator-result" role="status"></div>
+        </form>
+      </details>
+    </div>
+    <div class="pane">
+      <h2 id="listtitle">Company records</h2>
+      <form id="filters" class="toolbar" aria-label="Search records">
+        <label class="full">Search <input id="query" name="q" type="search" maxlength="200" placeholder="Search records"></label>
+        <label id="location-filter">Location <input id="filter-location" maxlength="200" placeholder="Exact location"></label>
+        <label id="industry-filter">Industry <input id="filter-industry" maxlength="200" placeholder="Exact industry"></label>
+        <label id="record-status-filter">Status <select id="filter-status"></select></label>
+        <label id="email-status-filter">Stored email status <select id="filter-email-status"></select></label>
+        <label>Sort <select id="sort"></select></label>
+        <label>Direction <select id="direction"><option value="desc">Descending</option><option value="asc">Ascending</option></select></label>
+        <label>Per page <select id="page-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
+        <div class="row-actions full"><button type="submit" class="primary">Apply filters</button><button type="button" id="clear-filters">Clear</button></div>
+      </form>
+      <details class="details" id="csv-tools">
+        <summary>CSV import / export</summary>
+        <form id="csv-form">
+          <p class="muted" id="csv-help"></p>
+          <label>Load a CSV file (≤500 KB)<input id="csv-file" type="file" accept=".csv,text/csv"></label>
+          <label>Or paste CSV content<textarea id="csv-text" placeholder="CSV with column headers"></textarea></label>
+          <div class="row-actions"><button type="submit" class="primary" id="csv-import">Import records</button><button type="button" id="csv-export">Export CSV</button></div>
+          <p class="muted">Import deduplicates valid rows and reports errors. No messages are sent. Export uses the current search and filters.</p>
+          <div id="csv-results" role="status"></div>
+        </form>
+      </details>
+      <div id="list" aria-live="polite"><p class="loading">Loading records…</p></div>
+      <div id="pagination" class="pager hidden"></div>
+    </div>
+  </section>
+
+  <section class="pane hidden" id="discovery">
+    <p class="section-kicker">Business discovery</p>
+    <h2>Find public business leads</h2>
+    <p class="muted">Search supported open listings by industry and city. Results require a website and a publicly listed email, with saved source evidence. A listed email is not a verified mailbox.</p>
+    <form id="discovery-form" class="discovery-form">
+      <label>Industry<input id="discovery-industry" name="industry" required maxlength="100" placeholder="Dental clinics"></label>
+      <label>City<input id="discovery-city" name="city" required maxlength="100" placeholder="Bengaluru"></label>
+      <label>Maximum results<input id="discovery-limit" name="limit" type="number" min="1" max="20" value="20" required></label>
+      <div class="row-actions"><button type="submit" class="primary" id="discovery-search">Search leads</button></div>
+    </form>
+    <div id="discovery-message" class="notice" aria-live="polite">Choose an industry and city to look for leads. Searching does not add records or send messages.</div>
+    <div id="discovery-controls" class="row-actions hidden">
+      <button type="button" id="select-all-leads">Select all</button>
+      <button type="button" id="clear-leads">Clear selection</button>
+      <button type="button" class="primary" id="save-leads" disabled>Save selected leads</button>
+      <small id="lead-selection"></small>
+    </div>
+    <div id="discovery-results"></div>
+    <div id="discovery-save-result" aria-live="polite"></div>
+    <p id="discovery-attribution" class="muted"></p>
+  </section>
+
+  <section class="pane hidden" id="analytics">
+    <p class="section-kicker">Campaign performance</p>
+    <h2>Campaign analytics</h2>
+    <p class="muted">Current retained records only. Hosted delivery, reply ingestion and campaign-level meeting attribution are not enabled.</p>
+    <div id="analytics-results" aria-live="polite"><p class="loading">Loading analytics…</p></div>
+  </section>
+
+  <section class="pane hidden" id="onboarding">
+    <p class="section-kicker">Single-owner pilot</p>
+    <h2>Setup checklist</h2>
+    <div class="notice">Your workspace is a private, single-owner pilot. Sending stays off. This checklist measures setup progress, not delivery readiness.</div>
+    <div id="onboarding-results" aria-live="polite"><p class="loading">Loading setup progress…</p></div>
+  </section>
+
+  <section class="pane hidden" id="connect">
+    <p class="section-kicker">Agent connection</p>
+    <h2>Connect an AI agent</h2>
+    <p>Remote MCP endpoint: <code id="endpoint"></code></p>
+    <p>Use the restricted agent bearer token from your Vercel project's environment settings. Never paste it into a public chat or source code. The agent can save researched companies, contacts, draft campaigns and draft messages but cannot send, approve, or manage secrets.</p>
+    <div id="agent-details" class="subsection"></div>
+    <p class="muted">MCP is stateless. “Connected” here means recent authenticated agent activity, not a persistent connection or background heartbeat. Click Refresh to update the cards.</p>
+    <h3 class="subsection">Recent action audit</h3>
+    <p class="muted">Only redacted action labels, outcomes and timestamps are recorded. Token rejection counts are sampled.</p>
+    <div id="audit-log"></div>
+  </section>
+  <section class="pane hidden" id="account">
+    <p class="section-kicker">Private account</p>
+    <h2>Owner account</h2>
+    <p class="muted">This prelaunch workspace has a single owner. Additional roles and separate workspaces are not yet available.</p>
+    <div id="account-results" aria-live="polite"><p class="loading">Loading account settings…</p></div>
+  </section>
+  <footer>Revora hosted pilot · Single-owner workspace · Source schema retained · No automated delivery · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);return e};
+function message(t,success=false){const m=$('message');m.textContent=t||'';m.classList.toggle('success-text',!!success)}
+function notice(parent,text,cls='muted'){const p=el('p',text);p.className=cls;parent.append(p);return p}
+function button(text,fn,cls=''){const b=el('button',text);b.type='button';b.className=cls;b.addEventListener('click',fn);return b}
+function option(select,value,label){const o=el('option',label);o.value=value;select.append(o);return o}
+function safeLink(value){if(typeof value!=='string'||!value||/[\u0000-\u0020\u007f]/.test(value))return null;
+  try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||!u.hostname||u.username||u.password)return null;
+    const a=el('a',value);a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';return a
+  }catch(e){return null}}
+function detail(parent,label,value,link=false){if(value===null||value===undefined||value==='')return;
+  const p=el('p');const l=el('span',label);l.className='record-label';p.append(l);
+  const a=link?safeLink(value):null;p.append(a||document.createTextNode(String(value)));parent.append(p)}
+function displayTime(value){if(!value)return 'Not recorded yet';const d=new Date(value.endsWith&&value.endsWith('Z')||String(value).includes('+')?value:String(value)+'Z');
+  return Number.isNaN(d.getTime())?String(value):d.toLocaleString()}
+function pill(text,cls=''){const p=el('span',text);p.className='status-pill '+cls;return p}
+function keyValues(items){const d=el('dl');d.className='key-value';for(const [k,v] of items){d.append(el('dt',k),el('dd',v??'Not available'))}return d}
+function card(label,value,cls='card'){const d=el('div');d.className=cls;d.append(el('small',label),el('b',value??'Not available'));return d}
+function formatError(result,status){if(result&&typeof result.detail==='string')return result.detail==='Provide a valid website URL'?'Provide a valid business website URL':result.detail.slice(0,600);
+  if(result&&typeof result.error==='string')return result.error.slice(0,600);
+  if(result&&Array.isArray(result.detail)){return 'Invalid input: '+result.detail.map(v=>typeof v.msg==='string'?v.msg:'check fields').join('; ').slice(0,300)}
+  return status===401?'Session expired. Reload the page and sign in again.':'Request failed ('+status+'). Please retry.'}
+async function api(path,body,method){const m=method||(body===undefined?'GET':'POST');const options={method:m,credentials:'same-origin',headers:{'Accept':'application/json'}};
+  if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
+  let res;try{res=await fetch('/api/'+path,options)}catch(e){throw Error('Cannot reach Revora. Check your connection and retry.')}
+  let result;try{result=await res.json()}catch(e){throw Error('Unexpected server response ('+res.status+'). Please retry.')}
+  if(!res.ok)throw Error(formatError(result,res.status));return result}
+function params(values){const u=new URLSearchParams();for(const [k,v] of Object.entries(values))if(v!==''&&v!==null&&v!==undefined)u.set(k,String(v));return u.toString()}
+function setOptions(select,options,value){select.replaceChildren();for(const [v,label] of options)option(select,v,label);if(options.some(v=>v[0]===value))select.value=value}
+function busy(b,working,label){if(working){b.dataset.oldText=b.textContent;b.disabled=true;if(label)b.textContent=label}else{b.disabled=false;if(b.dataset.oldText){b.textContent=b.dataset.oldText;delete b.dataset.oldText}}}
+
+const configs={
+  companies:{title:'Company',hint:'Add a business manually. Save a source when available.',
+    fields:[['name','Company name',1,'text',200],['website','Website',1,'text',500],['location','Location',0,'text',200],['industry','Industry',0,'text',200],['phone','Business phone',0,'tel',50],['source_url','Source link',0,'text',500],['notes','Research notes',0,'textarea',5000]],
+    sorts:[['created_at','Created'],['updated_at','Updated'],['name','Name'],['website','Website'],['location','Location'],['industry','Industry']],
+    csv:'Required headers: name, website. Optional: location, industry, phone, source_url, notes. Up to 100 rows.'},
+  contacts:{title:'Contact',hint:'Record a sourced contact. A listed address or number does not establish consent or confirm delivery.',
+    fields:[['company_id','Company',1,'companies'],['first_name','First name',0,'text',100],['last_name','Last name',0,'text',100],['email','Email',1,'email',254],['title','Role',0,'text',200],['phone','Phone',0,'tel',50],['whatsapp','WhatsApp',0,'tel',50],['source_url','Source link',0,'text',500],['notes','Research notes',0,'textarea',5000]],
+    sorts:[['created_at','Created'],['updated_at','Updated'],['first_name','First name'],['last_name','Last name'],['email','Email'],['company','Company'],['status','Status'],['email_status','Email status']],
+    statuses:[['','All statuses'],['new','New'],['queued','Queued (historical)'],['contacted','Contacted'],['replied','Replied'],['meeting','Meeting'],['closed','Closed'],['lost','Lost'],['qualified','Qualified']],
+    csv:'Required headers: company_id, email. Optional: first_name, last_name, title, phone, whatsapp, source_url, notes. Export companies to find their IDs.'},
+  campaigns:{title:'Campaign',hint:'Create a draft-only campaign. There is no automated sending.',
+    fields:[['name','Campaign name',1,'text',200]]},
+  drafts:{title:'Draft',hint:'Compose a personal message for human review. Approval will never send the message in this pilot.',
+    fields:[['campaign_id','Campaign',1,'campaigns'],['prospect_id','Contact',1,'contacts'],['subject','Subject',1,'text',300],['body','Message',1,'textarea',15000]],
+    sorts:[['created_at','Created'],['updated_at','Updated'],['subject','Subject'],['to_email','Recipient'],['status','Status']],
+    statuses:[['','All statuses'],['pending_review','Pending review'],['approved_draft_only','Approved — draft only'],['rejected','Rejected']],
+    csv:'Required headers: campaign_id, prospect_id, subject, body. IDs refer to existing campaigns and contacts. Imported drafts await human review.'}
+};
+const paginated=new Set(['companies','contacts','drafts']);
+const defaults=()=>({q:'',status:'',email_status:'',location:'',industry:'',sort:'created_at',direction:'desc',page:1,page_size:25});
+const filters={companies:defaults(),contacts:defaults(),drafts:defaults()};
+let current='companies',listSequence=0,statsSequence=0,editing=null,formSequence=0;
+let cache={companies:[],contacts:[],campaigns:[]},latestStatus=null,analyticsOffset=0;
+const panelIds=['workspace','discovery','analytics','onboarding','connect','account'];
+
+function renderTotals(data){$('cards').replaceChildren(card('Companies',data.companies),card('Contacts',data.contacts),card('Campaigns',data.campaigns),card('Awaiting review',data.pending_drafts))}
+function renderStatus(data){
+  latestStatus=data;const db=data.database||{},a=data.agent||{};
+  const dp=$('database-status');const dh=el('div');dh.className='status-head';dh.append(el('strong','Turso database'),pill(db.status==='connected'?'Connected':db.status==='unavailable'?'Unavailable':'Unknown',db.status==='connected'?'good':'warning'));
+  dp.replaceChildren(dh,keyValues([['Latency',typeof db.latency_ms==='number'?db.latency_ms+' ms':'Not available'],['Last tracked write',displayTime(db.last_write)]]));
+  if(db.telemetry_available===false&&db.status==='connected')notice(dp,'Telemetry unavailable; writes are not currently being tracked.','warn-text');
+  const ap=$('agent-status');let label='Status unavailable',cls='warning';
+  if(a.status==='recent'&&a.connected){label='Connected · recent activity';cls='good'}else if(a.status==='stale')label='Not recently active';else if(a.status==='never_connected')label='No activity yet';else if(a.status==='not_configured')label='Not configured';
+  const ah=el('div');ah.className='status-head';ah.append(el('strong','AI agent'),pill(label,cls));
+  ap.replaceChildren(ah,keyValues([['Last seen',displayTime(a.last_seen)],['Last action',a.last_action||'None'],['Last successful tool',a.last_successful_tool_call||'None']]));
+  if(a.last_error)notice(ap,a.last_error,'warn-text');
+  renderAgentDetails();
+}
+function renderAgentDetails(){const box=$('agent-details'),log=$('audit-log');box.replaceChildren();log.replaceChildren();
+  if(!latestStatus){notice(box,'Status not loaded. Click Refresh.');notice(log,'Audit status unavailable.');return}
+  const a=latestStatus.agent||{};
+  box.append(keyValues([['Recent activity',a.connected?'Yes':'No'],['Token configured',a.token_configured?'Yes':'No'],['Last seen',displayTime(a.last_seen)],['Last action',a.last_action||'None'],['Last successful tool',a.last_successful_tool_call||'None'],['Last successful call',displayTime(a.last_successful_at)],['Sampled token rejections',a.invalid_token_count??0],['Last rejection',displayTime(a.last_rejected_at)]]));
+  if(a.last_error)notice(box,a.last_error,'warn-text');
+  const entries=Array.isArray(latestStatus.audit_log)?latestStatus.audit_log:[];
+  if(!entries.length){notice(log,'No recorded actions yet.');return}
+  for(const x of entries){const d=el('div');d.className='audit-entry';d.append(el('strong',x.actor+' · '+x.action),el('small',x.outcome+' · '+displayTime(x.at)));log.append(d)}
+}
+async function refreshStats(){const seq=++statsSequence;
+  const totals=api('summary').then(s=>{if(seq===statsSequence)renderTotals(s)}).catch(e=>{if(seq===statsSequence){$('cards').replaceChildren();notice($('cards'),'Workspace totals unavailable: '+e.message,'warn-text')}});
+  const status=api('status').then(s=>{if(seq===statsSequence)renderStatus(s)}).catch(e=>{if(seq===statsSequence){latestStatus=null;$('database-status').replaceChildren(el('h3','Turso database'),el('p','Status unavailable'));$('agent-status').replaceChildren(el('h3','AI agent'),el('p',e.message));renderAgentDetails()}});
+  await Promise.all([totals,status]);
+}
+
+function pickerText(kind,r){if(kind==='contacts')return [r.first_name,r.last_name].filter(Boolean).join(' ')+(r.email?' · '+r.email:'')||r.email||r.id;return r.name||r.email||r.id}
+function populatePicker(select,kind,rows,selected=''){
+  const previous=select.value||selected;select.replaceChildren();option(select,'','Select '+(kind==='contacts'?'contact':kind==='companies'?'company':'campaign'));
+  const seen=new Set();for(const r of rows){if(!r.id||seen.has(r.id))continue;seen.add(r.id);option(select,r.id,pickerText(kind,r))}
+  if(previous&&!seen.has(previous))option(select,previous,previous+' (previous selection)');select.value=previous||'';
+}
+async function fetchPicker(kind,q=''){
+  if(kind==='campaigns'){const rows=await api('campaigns');return {items:rows,total:rows.length}}
+  const result=await api('records/'+kind+'?'+params({q,page:1,page_size:100,sort:kind==='companies'?'name':'email',direction:'asc'}));
+  return {items:result.items||[],total:result.total||0};
+}
+function initPickerField(form,kind,name,value,gen){const select=el('select');select.id='field_'+name;select.name=name;
+  populatePicker(select,kind,cache[kind]||[],value||'');
+  if(kind==='campaigns'){
+    fetchPicker(kind).then(r=>{if(gen===formSequence&&select.isConnected){cache[kind]=r.items;populatePicker(select,kind,r.items,value||'')}}).catch(e=>{if(gen===formSequence&&select.isConnected)message(e.message)});
+    return {input:select,extras:[]};
+  }
+  const find=el('input');find.type='search';find.placeholder='Search '+kind+' to select more';find.setAttribute('aria-label','Search '+kind+' for form selection');find.maxLength=200;
+  const info=el('small','Loading options…');let pickerSeq=0,timer=null;
+  const load=async(q)=>{const seq=++pickerSeq;try{const r=await fetchPicker(kind,q);if(gen!==formSequence||seq!==pickerSeq||!select.isConnected)return;
+    if(!q)cache[kind]=r.items;populatePicker(select,kind,r.items,value||'');info.textContent=r.items.length+' of '+r.total+' options. Type to find more.';
+    }catch(e){if(gen===formSequence&&seq===pickerSeq&&select.isConnected)info.textContent='Could not load options: '+e.message}};
+  find.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(timer);load(find.value)}});
+  find.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>load(find.value),300)});
+  load('');return {input:select,extras:[find,info]};
+}
+function renderForm(kind,record=null){
+  const c=configs[kind],form=$('form');if(!c)return;const gen=++formSequence;editing=record;
+  $('formtitle').textContent=(record?'Edit ':'New ')+c.title.toLowerCase();$('formhint').textContent=record&&kind==='drafts'?'Editing a reviewed draft returns it to pending review. Sending remains off.':c.hint;
+  form.replaceChildren();
+  let fields=c.fields;if(record&&kind==='drafts')fields=fields.filter(f=>['subject','body'].includes(f[0]));
+  for(const [name,label,required,type='text',max] of fields){
+    const l=el('label',label),value=record?(name==='notes'&&kind==='contacts'?(record.personalization_notes||''):(record[name]??'')):'';
+    let field,extras=[];
+    if(['companies','contacts','campaigns'].includes(type)){const p=initPickerField(form,type,name,value,gen);field=p.input;extras=p.extras}
+    else {field=el(type==='textarea'?'textarea':'input');field.id='field_'+name;field.name=name;if(type!=='textarea')field.type=type;if(max)field.maxLength=max;field.value=value}
+    field.required=!!required;l.append(field);form.append(l,...extras);
+  }
+  const save=el('button',record?'Save changes':'Save '+c.title.toLowerCase());save.type='submit';save.className='primary';form.append(save);
+  if(record)form.append(button('Cancel edit',()=>{renderForm(kind);message('')}));
+  form.onsubmit=async e=>{
+    e.preventDefault();busy(save,true,'Saving…');
+    try{
+      const data=Object.fromEntries(new FormData(form));
+      const r=record?await api('records/'+kind+'/'+encodeURIComponent(record.id),data,'PATCH'):await api(kind,data);
+      if(r&&r.duplicate)message('Duplicate already exists; no extra record was created. No messages sent.',true);
+      else if(record)message(kind==='drafts'?'Draft updated and awaiting review. No messages sent.':'Changes saved. No messages sent.',true);
+      else message('Saved. No messages sent.',true);
+      if(current===kind){if(filters[kind])filters[kind].page=1;renderForm(kind);await loadRecords(kind)}
+      await refreshStats();
+    }catch(err){message(err.message)}finally{if(save.isConnected)busy(save,false)}
+  };
+}
+function configureFilters(kind){
+  const enabled=paginated.has(kind);$('filters').classList.toggle('hidden',!enabled);$('csv-tools').classList.toggle('hidden',!enabled);$('pagination').classList.add('hidden');
+  $('csv-results').replaceChildren();$('csv-text').value='';$('csv-file').value='';
+  if(!enabled)return;
+  const f=filters[kind],c=configs[kind];$('query').value=f.q;$('filter-location').value=f.location;$('filter-industry').value=f.industry;
+  $('location-filter').classList.toggle('hidden',kind!=='companies');$('industry-filter').classList.toggle('hidden',kind!=='companies');
+  $('record-status-filter').classList.toggle('hidden',!c.statuses);$('email-status-filter').classList.toggle('hidden',kind!=='contacts');
+  setOptions($('filter-status'),c.statuses||[['','All statuses']],f.status);
+  setOptions($('filter-email-status'),[['','All stored statuses'],['guess','Guess / unverified'],['verified','Verified (stored)'],['risky','Risky / catch-all'],['invalid','Invalid (stored)'],['bounced','Bounced']],f.email_status);
+  setOptions($('sort'),c.sorts,f.sort);$('direction').value=f.direction;$('page-size').value=String(f.page_size);$('csv-help').textContent=c.csv;
+}
+function readFilters(kind){const f=filters[kind];if(!f)return;f.q=$('query').value.trim();f.status=kind==='companies'?'':$('filter-status').value;
+  f.email_status=kind==='contacts'?$('filter-email-status').value:'';f.location=kind==='companies'?$('filter-location').value.trim():'';f.industry=kind==='companies'?$('filter-industry').value.trim():'';
+  f.sort=$('sort').value;f.direction=$('direction').value;f.page_size=Number($('page-size').value);f.page=1;
+}
+function recordTitle(kind,r){if(kind==='companies'||kind==='campaigns')return r.name||'Untitled';if(kind==='contacts')return [r.first_name,r.last_name].filter(Boolean).join(' ')||r.email||'Contact';return r.subject||'Untitled draft'}
+function renderRecord(kind,r){
+  const d=el('article');d.className='record';d.dataset.recordId=r.id||'';d.append(el('strong',recordTitle(kind,r)));
+  if(kind==='companies'){
+    detail(d,'Website',r.website,true);detail(d,'Location',r.location);detail(d,'Industry',r.industry);detail(d,'Business phone',r.phone);detail(d,'Source',r.source_url,true);detail(d,'Research notes',r.notes);
+  }else if(kind==='contacts'){
+    detail(d,'Company',r.company);detail(d,'Role',r.title);detail(d,'Email',r.email);detail(d,'Phone',r.phone);detail(d,'WhatsApp (recorded number; consent not established)',r.whatsapp);
+    notice(d,'Verification: '+(r.email_status||'guess')+' (stored email status)');
+    const v=r.verification_status||'unverified',label={unverified:'Not checked',domain_valid_mailbox_unconfirmed:'Domain valid · mailbox unconfirmed',invalid:'Invalid email/domain',dns_temporary_failure:'Temporary DNS issue'}[v]||v;
+    const state=el('p');state.append(pill(label,v==='invalid'||v==='dns_temporary_failure'?'warning':v==='domain_valid_mailbox_unconfirmed'?'good':''));
+    d.append(state);if(r.verification_reason)notice(d,r.verification_reason);if(r.verification_checked_at)detail(d,'Checked',displayTime(r.verification_checked_at));
+    detail(d,'Source',r.source_url,true);detail(d,'Research notes',r.personalization_notes);
+  }else if(kind==='drafts'){
+    detail(d,'To',r.to_email);const s=r.status||'pending_review',p=el('p');p.append(pill(s,s==='approved_draft_only'?'good':s==='rejected'?'warning':''));
+    d.append(p);if(s==='approved_draft_only')notice(d,'Approved for review only. No messages sent.','success-text');detail(d,'Message',r.body);
+  }else detail(d,'Status',r.status);
+  if(kind!=='campaigns'){
+    const actions=el('div');actions.className='record-actions';
+    const isDraft=kind==='drafts',editable=!isDraft||['pending_review','approved_draft_only','rejected'].includes(r.status||'pending_review');
+    if(editable)actions.append(button('Edit '+configs[kind].title.toLowerCase(),()=>{renderForm(kind,r);$('formtitle').scrollIntoView({block:'start'});const first=$('form').querySelector('input,select,textarea');if(first)first.focus({preventScroll:true});message('Editing '+configs[kind].title.toLowerCase()+'.')}));
+    if(kind==='contacts')actions.append(button('Verify email',async e=>runRecordAction(e.currentTarget,'Checking…',async()=>{const result=await api('contacts/'+encodeURIComponent(r.id)+'/verify',{});message('Email check complete: '+(result.verification_status||'result unavailable')+'. Mailbox delivery is not confirmed.',true);await loadRecords(kind);await refreshStats()})));
+    if(isDraft&&r.status==='pending_review')actions.append(button('Approve draft',async e=>runRecordAction(e.currentTarget,'Approving…',async()=>{if(!window.confirm('Approve this draft for review only? Nothing will be sent.'))return;await api('drafts/'+encodeURIComponent(r.id)+'/approve',{});message('Draft approved for review only. No messages sent.',true);await loadRecords(kind);await refreshStats()}),'primary'));
+    if(isDraft&&['pending_review','approved_draft_only'].includes(r.status))actions.append(button('Reject draft',async e=>runRecordAction(e.currentTarget,'Rejecting…',async()=>{await api('drafts/'+encodeURIComponent(r.id)+'/reject',{});message('Draft rejected. No messages sent.',true);await loadRecords(kind);await refreshStats()})));
+    if(isDraft){const history=el('div');history.className='hidden subsection';
+      actions.append(button('Status history',async e=>{if(!history.classList.contains('hidden')){history.classList.add('hidden');return}
+        history.classList.remove('hidden');history.replaceChildren(el('p','Loading history…'));try{const events=await api('drafts/'+encodeURIComponent(r.id)+'/history');history.replaceChildren();if(!events.length)notice(history,'No recorded status history.');for(const x of events){const line=el('div');line.className='audit-entry';line.append(el('strong',x.action+' · '+(x.from_status||'created')+' → '+(x.to_status||'unknown')),el('small',(x.actor||'owner')+' · '+displayTime(x.created_at)));history.append(line)}}catch(err){history.replaceChildren(el('p',err.message))}}));
+      d.append(actions,history);
+    }else d.append(actions);
+    if(editable)actions.append(button('Delete '+configs[kind].title.toLowerCase(),async e=>runRecordAction(e.currentTarget,'Deleting…',async()=>{if(!window.confirm('Delete this '+configs[kind].title.toLowerCase()+'? This cannot be undone.'))return;
+      await api('records/'+kind+'/'+encodeURIComponent(r.id),undefined,'DELETE');message('Record deleted.',true);
+      if(editing&&editing.id===r.id)renderForm(kind);await loadRecords(kind);await refreshStats()}),'danger'));
+  }
+  return d;
+}
+async function runRecordAction(b,label,op){busy(b,true,label);try{await op()}catch(e){message(e.message)}finally{if(b.isConnected)busy(b,false)}}
+async function loadRecords(kind=current){if(!configs[kind]||current!==kind)return;const seq=++listSequence;const list=$('list');$('pagination').classList.add('hidden');list.replaceChildren(el('p','Loading records…'));list.firstChild.className='loading';
+  try{
+    let rows,pageData=null;
+    if(paginated.has(kind)){pageData=await api('records/'+kind+'?'+params(filters[kind]));rows=pageData.items||[]}
+    else rows=await api(kind);
+    if(seq!==listSequence||current!==kind)return;
+    if(pageData&&rows.length===0&&pageData.total>0&&filters[kind].page>Math.max(1,pageData.total_pages)){filters[kind].page=Math.max(1,pageData.total_pages);await loadRecords(kind);return}
+    if(kind==='campaigns')cache.campaigns=rows;
+    list.replaceChildren();for(const r of rows)list.append(renderRecord(kind,r));
+    if(!rows.length){const empty=el('p',paginated.has(kind)&&Object.entries(filters[kind]).some(([k,v])=>['q','location','industry','status','email_status'].includes(k)&&v)?'No records match these filters. Clear filters to see more.':'No records yet. Add one using the form.');empty.className='empty';list.append(empty)}
+    if(pageData)renderPager(kind,pageData);
+  }catch(e){if(seq!==listSequence||current!==kind)return;list.replaceChildren(el('p',e.message),button('Retry',()=>loadRecords(kind)));list.firstChild.className='warn-text'}
+}
+function renderPager(kind,d){const p=$('pagination');p.classList.remove('hidden');p.replaceChildren();const pages=Math.max(1,d.total_pages||1);const prev=button('Previous',()=>{filters[kind].page=Math.max(1,filters[kind].page-1);loadRecords(kind)});prev.disabled=d.page<=1;
+  const next=button('Next',()=>{filters[kind].page++;loadRecords(kind)});next.disabled=d.page>=pages||d.total===0;p.append(prev,el('span','Page '+d.page+' of '+pages+' · '+d.total+' records'),next);
+}
+function showPage(page){if(!configs[page]&&!panelIds.includes(page))return;current=page;listSequence++;message('');$('nav').querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===page)));
+  const visible=configs[page]?'workspace':page;for(const name of panelIds)$(name).classList.toggle('hidden',name!==visible);
+  if(configs[page]){$('listtitle').textContent=configs[page].title+' records';configureFilters(page);renderForm(page);$('draft-generator').classList.toggle('hidden',page!=='drafts');loadRecords(page);if(page==='drafts'&&$('draft-generator').open)loadGeneratorOptions()}
+  else if(page==='connect'){$('endpoint').textContent=location.origin+'/mcp/';renderAgentDetails();refreshStats()}
+  else if(page==='analytics'){analyticsOffset=0;loadAnalytics()}
+  else if(page==='onboarding')loadOnboarding();
+  else if(page==='account')loadAccount();
+}
+$('nav').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)showPage(b.dataset.page)});
+$('filters').addEventListener('submit',e=>{e.preventDefault();if(paginated.has(current)){readFilters(current);loadRecords(current)}});
+$('clear-filters').addEventListener('click',()=>{if(paginated.has(current)){filters[current]=defaults();configureFilters(current);loadRecords(current)}});
+
+$('csv-file').addEventListener('change',async()=>{const f=$('csv-file').files[0];if(!f)return;try{if(f.size>512000)throw Error('CSV file exceeds 512 KB. Split it into smaller batches.');$('csv-text').value=await f.text()}catch(e){message(e.message)}});
+$('csv-form').addEventListener('submit',async e=>{e.preventDefault();const kind=current;if(!paginated.has(kind))return;const csv=$('csv-text').value;
+  const box=$('csv-results');box.replaceChildren();if(!csv.trim()){notice(box,'Provide a CSV file or paste its contents.','warn-text');return}
+  if(new TextEncoder().encode(csv).length>512000){notice(box,'CSV exceeds 512 KB. Split it into smaller batches.','warn-text');return}
+  if(!window.confirm('Import these '+kind+' into your workspace? Existing duplicates will be skipped.'))return;
+  const b=$('csv-import');busy(b,true,'Importing…');try{const r=await api('import/'+kind,{csv_text:csv});if(current===kind){box.replaceChildren(el('strong','Created '+(r.created||0)+' · duplicates '+(r.duplicate||0)+' · errors '+(r.error||0)));
+    for(const x of r.results||[])if(x.status==='error')notice(box,'Row '+x.row+': '+(x.error||'Invalid record'),'warn-text');
+    if(!(r.error||0))$('csv-text').value='';filters[kind].page=1;await loadRecords(kind)}
+    message('CSV import finished. No messages sent.',true);await refreshStats()}catch(e){if(current===kind)notice(box,e.message,'warn-text');message(e.message)}finally{busy(b,false)}
+});
+$('csv-export').addEventListener('click',async e=>{const kind=current;if(!paginated.has(kind))return;const b=e.currentTarget;busy(b,true,'Exporting…');
+  try{const f=filters[kind],q=params({q:f.q,status:f.status,email_status:f.email_status,location:f.location,industry:f.industry});const res=await fetch('/api/export/'+kind+(q?'?'+q:''),{credentials:'same-origin'});
+    if(!res.ok){let payload;try{payload=await res.json()}catch(err){}throw Error(formatError(payload,res.status))}
+    const url=URL.createObjectURL(await res.blob());const a=el('a');a.href=url;a.download='revora-'+kind+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);message('CSV export downloaded.',true)
+  }catch(err){message(err.message)}finally{busy(b,false)}
+});
+
+let genContactsSeq=0,genSearchTimer;
+async function loadGeneratorContacts(query=''){
+  const seq=++genContactsSeq,select=$('generator-contact');try{const r=await fetchPicker('contacts',query);
+    if(seq!==genContactsSeq)return;populatePicker(select,'contacts',r.items);
+  }catch(e){if(seq===genContactsSeq)notice($('generator-result'),e.message,'warn-text')}
+}
+async function loadGeneratorOptions(){
+  $('generator-result').replaceChildren();populatePicker($('generator-campaign'),'campaigns',cache.campaigns||[]);
+  populatePicker($('generator-contact'),'contacts',cache.contacts||[]);
+  try{const r=await fetchPicker('campaigns');populatePicker($('generator-campaign'),'campaigns',r.items)}catch(e){notice($('generator-result'),e.message,'warn-text')}
+  await loadGeneratorContacts($('generator-search').value);
+}
+$('draft-generator').addEventListener('toggle',()=>{if($('draft-generator').open&&current==='drafts')loadGeneratorOptions()});
+$('generator-search').addEventListener('input',()=>{clearTimeout(genSearchTimer);genSearchTimer=setTimeout(()=>loadGeneratorContacts($('generator-search').value),300)});
+$('generator-search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(genSearchTimer);loadGeneratorContacts($('generator-search').value)}});
+$('generator-form').addEventListener('submit',async e=>{
+  e.preventDefault();const b=$('generate-draft'),result=$('generator-result');result.replaceChildren();busy(b,true,'Generating…');
+  try{const r=await api('drafts/generate',{campaign_id:$('generator-campaign').value,prospect_ids:[$('generator-contact').value],offer:$('generator-offer').value.trim()});
+    notice(result,'Drafts created: '+(r.created||0)+' · errors: '+(r.error||0)+'. No messages sent.','success-text');
+    for(const x of r.results||[])if(x.status==='error')notice(result,x.error||'Could not generate draft.','warn-text');
+    if(r.created){message('Draft generated and awaiting human review. No messages sent.',true);filters.drafts.page=1;await loadRecords('drafts');await refreshStats()}
+  }catch(err){notice(result,err.message,'warn-text')}finally{busy(b,false)}
+});
+
+let discovered=[],selectedLeads=new Set(),discoverySequence=0;
+function updateSelection(){const n=selectedLeads.size;$('lead-selection').textContent=n+' selected';$('save-leads').disabled=n===0;$('save-leads').textContent='Save selected leads'+(n?' ('+n+')':'')}
+function renderDiscovery(data){
+  discovered=Array.isArray(data.leads)?data.leads:[];selectedLeads=new Set();$('discovery-message').textContent=data.message||('Found '+discovered.length+' leads. No messages sent.');
+  const box=$('discovery-results');box.replaceChildren();$('discovery-controls').classList.toggle('hidden',!discovered.length);
+  for(const [i,r] of discovered.entries()){
+    const d=el('article');d.className='record discovery-result';const row=el('div');row.className='title-row';const check=el('input');check.type='checkbox';check.id='lead-select-'+i;
+    check.addEventListener('change',()=>{if(check.checked)selectedLeads.add(i);else selectedLeads.delete(i);updateSelection()});
+    const lab=el('label');lab.htmlFor=check.id;lab.append(el('strong',r.name||'Business'));row.append(check,lab);d.append(row);
+    detail(d,'Website',r.website,true);detail(d,'Public business email (not verified)',r.email);detail(d,'Location',r.location);detail(d,'Industry',r.industry||r.category);
+    detail(d,'Listing source',r.listing_source,true);detail(d,'Email evidence source',r.email_source_url||r.source_url,true);
+    if(r.listing_license)detail(d,'Listing license',r.listing_license);
+    box.append(d);
+  }
+  if(!discovered.length)notice(box,'No qualifying leads to save. Try another supported query or ask your administrator to extend the catalogue.');
+  const attribution=$('discovery-attribution');attribution.replaceChildren();if(data.attribution)attribution.append(document.createTextNode(String(data.attribution)+' '));
+  const license=safeLink(data.license_url);if(license){license.textContent='Listing licence';attribution.append(license)}updateSelection();
+}
+$('discovery-form').addEventListener('submit',async e=>{e.preventDefault();const seq=++discoverySequence,b=$('discovery-search');busy(b,true,'Searching…');selectedLeads.clear();discovered=[];updateSelection();$('discovery-controls').classList.add('hidden');$('discovery-results').replaceChildren();$('discovery-save-result').replaceChildren();
+  $('discovery-message').textContent='Searching listings for businesses with websites and public email…';
+  try{const data=await api('discovery/search',{industry:$('discovery-industry').value.trim(),city:$('discovery-city').value.trim(),limit:Number($('discovery-limit').value)});
+    if(seq!==discoverySequence)return;renderDiscovery(data)
+  }catch(err){if(seq===discoverySequence)$('discovery-message').textContent='Discovery unavailable: '+err.message}finally{if(seq===discoverySequence)busy(b,false)}
+});
+$('select-all-leads').addEventListener('click',()=>{selectedLeads=new Set(discovered.map((_,i)=>i));$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=true);updateSelection()});
+$('clear-leads').addEventListener('click',()=>{selectedLeads.clear();$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=false);updateSelection()});
+$('save-leads').addEventListener('click',async e=>{if(!selectedLeads.size)return;const selected=Array.from(selectedLeads).map(i=>discovered[i]).filter(Boolean),b=e.currentTarget;
+  if(!window.confirm('Save '+selected.length+' selected leads to Revora? No messages will be sent.'))return;
+  busy(b,true,'Saving leads…');$('discovery-search').disabled=true;$('select-all-leads').disabled=true;$('clear-leads').disabled=true;$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.disabled=true);const result=$('discovery-save-result');result.replaceChildren();try{const r=await api('discovery/save',{leads:selected});
+    const created=r.created??r.created_leads??r.saved??0,duplicates=r.duplicate??r.duplicates??r.skipped??0,errors=r.error??r.errors??0;
+    notice(result,'Save finished. Created: '+created+' · duplicates: '+duplicates+' · errors: '+(Array.isArray(errors)?errors.length:errors)+'. No messages sent.','success-text');
+    for(const x of r.results||[])if(x.status==='error'||x.error)notice(result,String(x.error||x.message||'Could not save row'),'warn-text');
+    selectedLeads.clear();$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=false);
+    await refreshStats()
+  }catch(err){notice(result,err.message,'warn-text')}finally{busy(b,false);$('discovery-search').disabled=false;$('select-all-leads').disabled=false;$('clear-leads').disabled=false;$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.disabled=false);updateSelection()}
+});
+
+function analyticsMetrics(parent,d){const grid=el('div');grid.className='metrics';const pairs=[['Drafts retained',d.drafts_created],['Awaiting review',d.pending_review],['Approved drafts only',d.approved],['Rejected',d.rejected],['Recorded sends (historical)',d.sent],['Replies',d.replies],['Meetings booked',d.meetings_booked]];
+  for(const [k,v] of pairs)grid.append(card(k,v===null||v===undefined?'Not available':v,'metric'));parent.append(grid)}
+async function loadAnalytics(){const box=$('analytics-results');box.replaceChildren(el('p','Loading analytics…'));try{const d=await api('analytics?'+params({limit:25,offset:analyticsOffset}));if(current!=='analytics')return;box.replaceChildren(el('h3','Workspace totals'));analyticsMetrics(box,d.totals||{});
+  notice(box,'Recorded sends are historical database records only; the hosted pilot does not deliver email. Replies: not available. Meetings: workspace-level records only.');
+  box.append(el('h3','Campaign breakdown'));for(const r of d.campaigns||[]){const card=el('article');card.className='record';card.append(el('strong',r.name||'Unnamed campaign'));detail(card,'Status',r.status);card.append(keyValues([['Drafts retained',r.drafts_created??'Not available'],['Pending review',r.pending_review??'Not available'],['Approved draft-only',r.approved??'Not available'],['Rejected',r.rejected??'Not available'],['Recorded sends',r.sent??'Not available'],['Replies','Not available'],['Meetings by campaign','Not available']]));box.append(card)}
+  if(!(d.campaigns||[]).length)notice(box,'Create a campaign to start collecting metrics.');
+  const p=d.pagination||{},nav=el('div');nav.className='pager';const prev=button('Previous',()=>{analyticsOffset=Math.max(0,analyticsOffset-25);loadAnalytics()});prev.disabled=analyticsOffset===0;
+  const next=button('Next',()=>{analyticsOffset+=25;loadAnalytics()});next.disabled=!p.has_more;nav.append(prev,el('span',(p.total||0)+' campaigns'),next);box.append(nav)
+  }catch(e){box.replaceChildren(el('p',e.message),button('Retry',loadAnalytics))}
+}
+async function loadOnboarding(){const box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding')return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
+  const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts'};
+  for(const step of data.steps||[]){const li=el('li'),title=el('span',step.title);title.className='step-title';li.append(pill(step.complete?'Done':'Pending',step.complete?'good':'warning'),title);if(!step.complete&&pages[step.id])li.append(button('Open',()=>showPage(pages[step.id])));steps.append(li)}
+  box.append(steps);if(data.note)notice(box,data.note)
+  }catch(e){box.replaceChildren(el('p',e.message),button('Retry',loadOnboarding))}
+}
+async function loadAccount(){
+  const box=$('account-results');box.replaceChildren(el('p','Loading account settings…'));
+  try{const state=await api('account');if(current!=='account')return;box.replaceChildren();
+    if(!state.password_change_available){notice(box,'Password change is not available from this dashboard. Ask the owner administrator to update the private deployment configuration.');return}
+    box.append(el('h3','Change owner password'));
+    notice(box,'Use a unique password. Changing it will invalidate this session. Sign in again with the new password.');
+    const form=el('form'),fields={};
+    const min=Number(state.minimum_password_length||state.password_min_length)||8;
+    for(const [name,label,auto] of [['current_password','Current password','current-password'],['new_password','New password','new-password'],['confirm_password','Confirm new password','new-password']]){
+      const l=el('label',label),input=el('input');input.type='password';input.autocomplete=auto;input.id='account-'+name;input.required=true;input.maxLength=1024;
+      if(name!=='current_password')input.minLength=min;
+      l.append(input);form.append(l);fields[name]=input;
+    }
+    const show=button('Show passwords',()=>{const reveal=fields.current_password.type==='password';for(const f of Object.values(fields))f.type=reveal?'text':'password';show.textContent=reveal?'Hide passwords':'Show passwords'});
+    const submit=el('button','Change password');submit.type='submit';submit.className='primary';form.append(show,submit);const info=el('div');info.setAttribute('role','status');form.append(info);box.append(form);
+    form.onsubmit=async e=>{e.preventDefault();info.replaceChildren();
+      if(fields.new_password.value!==fields.confirm_password.value){notice(info,'New password confirmation does not match.','warn-text');return}
+      if(fields.new_password.value.length<min){notice(info,'Use at least '+min+' characters.','warn-text');return}
+      busy(submit,true,'Changing password…');try{
+        await api('account/change-password',{current_password:fields.current_password.value,new_password:fields.new_password.value});
+        for(const f of Object.values(fields))f.value='';
+        location.replace('/');
+      }catch(err){for(const f of Object.values(fields))f.value='';notice(info,err.message,'warn-text')}finally{busy(submit,false)}
+    };
+  }catch(err){box.replaceChildren(el('p','Account settings unavailable: '+err.message),button('Retry',loadAccount))}
+}
+$('refresh').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Refreshing…');try{await refreshStats();if(configs[current])await loadRecords(current);else if(current==='analytics')await loadAnalytics();else if(current==='onboarding')await loadOnboarding();else if(current==='account')await loadAccount()}finally{busy(b,false)}};
+$('logout').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Signing out…');try{const res=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',credentials:'same-origin'});if(!res.ok)throw Error('Sign out failed');location.replace('/')}catch(err){message(err.message);busy(b,false)}};
+showPage('companies');refreshStats();
+</script>
+</body>
+</html>

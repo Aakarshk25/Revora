@@ -227,7 +227,7 @@ class OvertureCatalog:
                     raise CatalogError('Open listings catalogue is too large')
             else:
                 # Path is server-side configuration only, never a request parameter.
-                with Path(path).open('rb') as f:
+                with Path(path).open(mode='rb') as f:
                     raw = f.read(MAX_CATALOG_BYTES+1)
                 if len(raw)>MAX_CATALOG_BYTES:
                     raise CatalogError('Open listings catalogue is too large')

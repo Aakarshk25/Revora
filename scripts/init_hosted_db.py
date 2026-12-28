@@ -6,6 +6,7 @@ then transfer that fresh schema and seed data; the remote DB uses a version tabl
 import asyncio
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from revora.state import MIGRATIONS, StateManager
@@ -16,7 +17,9 @@ async def build_seed():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / 'seed.db'
         await StateManager(str(path)).init_db()
-        with sqlite3.connect(path) as db:
+        # sqlite3.Connection.__exit__ commits/rolls back but does not close.
+        # Close before TemporaryDirectory cleanup (Windows locks open files).
+        with closing(sqlite3.connect(path)) as db:
             dump = '\n'.join(db.iterdump())
         # The fresh, empty schema dump may contain an sqlite_sequence reset.
         # Keep it; omit SQLite's internal transaction wrappers and use our own.

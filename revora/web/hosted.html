@@ -87,6 +87,7 @@
     <button type="button" data-page="contacts">Contacts</button>
     <button type="button" data-page="campaigns">Campaigns</button>
     <button type="button" data-page="drafts">Drafts</button>
+    <button type="button" data-page="automation">Automation</button>
     <button type="button" data-page="analytics">Analytics</button>
     <button type="button" data-page="reminders">Review reminders</button>
     <button type="button" data-page="onboarding">Setup checklist</button>
@@ -162,6 +163,40 @@
     <div id="discovery-results"></div>
     <div id="discovery-save-result" aria-live="polite"></div>
     <p id="discovery-attribution" class="muted"></p>
+  </section>
+
+  <section class="pane hidden" id="automation">
+    <p class="section-kicker">Event-driven prospecting · Sending off</p>
+    <h2>Campaign automation</h2>
+    <div class="notice">Queue a campaign to find public, sourced leads and prepare pending-review drafts. Existing contacts and drafts are never overwritten; no messages are sent or approved.</div>
+    <div class="layout subsection">
+      <div class="pane">
+        <h3>Queue a prospecting event</h3>
+        <form id="automation-form">
+          <label>Draft campaign<select id="automation-campaign" required></select></label>
+          <label>Industry<input id="automation-industry" required maxlength="100" placeholder="Salons"></label>
+          <label>City<input id="automation-city" required maxlength="100" placeholder="Bengaluru"></label>
+          <label>Maximum leads<input id="automation-limit" type="number" min="1" max="20" value="5" required></label>
+          <label>Offer or service (10–600 characters)<textarea id="automation-offer" required minlength="10" maxlength="600" placeholder="Describe the relevant AI service in plain text. Do not include credentials."></textarea></label>
+          <button type="submit" class="primary" id="automation-enqueue">Queue event</button>
+        </form>
+        <div id="automation-message" role="status" aria-live="polite"></div>
+        <button type="button" id="automation-stop" class="hidden">Stop after current step</button>
+      </div>
+      <div class="pane">
+        <h3>Events and run status</h3>
+        <p class="muted">Each run discovers once, then processes one lead per invocation. An interrupted run resumes its saved snapshot. Counts reflect retained event progress, not email delivery.</p>
+        <div id="automation-list" aria-live="polite"><p class="loading">Loading events…</p></div>
+        <div id="automation-pagination" class="pager hidden"></div>
+      </div>
+    </div>
+    <details class="details subsection">
+      <summary>Connect an external workflow</summary>
+      <p>n8n or a Temporal worker can enqueue and process agent-scoped events using the restricted agent bearer token, kept in its secret store. The dashboard does not expose the token. Keep one stable idempotency key per campaign run.</p>
+      <p>Queue: <code id="automation-endpoint"></code></p>
+      <p>Process: <code>/api/automation/events/{event_id}/process</code> · POST an empty JSON object.</p>
+      <p class="muted">Poll until succeeded or failed; honor retry_after_seconds on processing or retryable. A disconnected workflow is not automatically installed or running merely because these endpoints exist. Sending remains off.</p>
+    </details>
   </section>
 
   <section class="pane hidden" id="reminders">
@@ -284,7 +319,7 @@ const defaults=()=>({q:'',status:'',email_status:'',location:'',industry:'',sort
 const filters={companies:defaults(),contacts:defaults(),drafts:defaults()};
 let current='companies',listSequence=0,statsSequence=0,editing=null,formSequence=0;
 let cache={companies:[],contacts:[],campaigns:[]},latestStatus=null,analyticsOffset=0;
-const panelIds=['workspace','discovery','analytics','onboarding','connect','account','reminders'];
+const panelIds=['workspace','discovery','analytics','onboarding','connect','account','reminders','automation'];
 let analyticsSequence=0,onboardingSequence=0,accountSequence=0,accountBusy=false,remindersSequence=0,reminderOptionsSequence=0;
 
 function renderTotals(data){$('cards').replaceChildren(card('Companies',data.companies),card('Contacts',data.contacts),card('Campaigns',data.campaigns),card('Awaiting review',data.pending_drafts))}
@@ -435,7 +470,7 @@ function renderPager(kind,d){const p=$('pagination');p.classList.remove('hidden'
   const next=button('Next',()=>{filters[kind].page++;loadRecords(kind)});next.disabled=d.page>=pages||d.total===0;p.append(prev,el('span','Page '+d.page+' of '+pages+' · '+d.total+' records'),next);
 }
 function showPage(page){if(!configs[page]&&!panelIds.includes(page))return;if(accountBusy){message('Please wait while your password change is in progress.');return}
-  const previous=current;current=page;listSequence++;analyticsSequence++;onboardingSequence++;remindersSequence++;reminderOptionsSequence++;genOptionsSeq++;genContactsSeq++;
+  const previous=current;current=page;listSequence++;analyticsSequence++;onboardingSequence++;remindersSequence++;reminderOptionsSequence++;genOptionsSeq++;genContactsSeq++;automationSequence++;
   if(previous!==page){accountSequence++;if(previous==='account'){$('account-results').querySelectorAll('input').forEach(f=>f.value='');$('account-results').replaceChildren()}}
   message('');$('nav').querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===page)));
   const visible=configs[page]?'workspace':page;for(const name of panelIds)$(name).classList.toggle('hidden',name!==visible);
@@ -444,6 +479,7 @@ function showPage(page){if(!configs[page]&&!panelIds.includes(page))return;if(ac
   else if(page==='analytics'){analyticsOffset=0;loadAnalytics()}
   else if(page==='onboarding')loadOnboarding();
   else if(page==='account')loadAccount();
+  else if(page==='automation'){if(previous!=='automation')automationPage=1;loadAutomationOptions();loadAutomation()}
   else if(page==='reminders'){if(previous!=='reminders'){reminderPage=1;setReminderMinimum()}loadReminderOptions();loadReminders()}
 }
 $('nav').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)showPage(b.dataset.page)});
@@ -613,6 +649,57 @@ $('run-reminders').addEventListener('click',async e=>runRecordAction(e.currentTa
   const r=await api('reminders/run-due',{});message('Marked '+(r.processed??0)+' reviews due. '+(r.remaining_due??0)+' additional overdue reminders remain. No messages sent.',true);await loadReminders()
 }));
 
+let automationSequence=0,automationOptionsSequence=0,automationPage=1,automationBusy=false,automationStop=false,automationPending=null;
+function automationTime(value){const n=Number(value);return Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleString():'Not recorded'}
+function automationKey(){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return 'ui-'+Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')}
+function automationSummary(event){const c=event.counts||{};return 'Discovered '+(c.discovered??0)+' · companies saved '+(c.companies_saved??0)+' · contacts saved '+(c.contacts_saved??0)+' · drafts created '+(c.drafts_created??0)+' · duplicates '+(c.duplicates??0)+' · skipped '+(c.skipped??0)+' · errors '+(c.errors??0)+' · remaining '+(event.remaining??0)}
+function automationNotice(text,ok=false){const box=$('automation-message');box.replaceChildren();notice(box,text,ok?'success-text':'warn-text')}
+async function loadAutomationOptions(){const seq=++automationOptionsSequence;const select=$('automation-campaign');populatePicker(select,'campaigns',(cache.campaigns||[]).filter(c=>c.status==='draft'));
+  $('automation-endpoint').textContent=location.origin+'/api/automation/events';
+  try{const data=await fetchPicker('campaigns');if(seq!==automationOptionsSequence||current!=='automation')return;cache.campaigns=data.items;populatePicker(select,'campaigns',data.items.filter(c=>c.status==='draft'))}
+  catch(e){if(seq===automationOptionsSequence&&current==='automation')automationNotice(e.message)}
+}
+function automationRecord(event){const row=el('article');row.className='record';const status=event.status||'unknown';
+  row.append(el('strong',(event.industry||'Prospecting')+' · '+(event.city||'')),pill(status,status==='succeeded'?'good':status==='failed'?'error':status==='retryable'||status==='processing'?'warning':''));
+  detail(row,'Event ID',event.event_id);detail(row,'Campaign',pickerText('campaigns',(cache.campaigns||[]).find(c=>c.id===event.campaign_id)||{id:event.campaign_id}));
+  detail(row,'Updated',automationTime(event.updated_at));detail(row,'Discovery status',event.discovery_status);notice(row,automationSummary(event));
+  if(event.error)notice(row,event.error,'warn-text');if(event.retry_after_seconds)notice(row,'Retry after approximately '+event.retry_after_seconds+' seconds.','warn-text');
+  const actions=el('div');actions.className='record-actions';if(!['succeeded','failed'].includes(status)){
+    const step=button('Run next step',e=>runAutomation(event.event_id,false,e.currentTarget));const all=button('Run remaining steps',e=>runAutomation(event.event_id,true,e.currentTarget),'primary');
+    step.disabled=all.disabled=automationBusy;actions.append(step,all)}
+  actions.append(button('Review drafts',()=>showPage('drafts')));row.append(actions);return row;
+}
+async function loadAutomation(){if(current!=='automation')return;const seq=++automationSequence,list=$('automation-list');list.replaceChildren(el('p','Loading events…'));$('automation-pagination').classList.add('hidden');
+  try{const data=await api('automation/events?'+params({page:automationPage,page_size:25}));if(seq!==automationSequence||current!=='automation')return;
+    if(data.sending_enabled!==false)throw Error('Unexpected automation safety status.');
+    list.replaceChildren(...((data.items||[]).length?data.items.map(automationRecord):[el('p','No automation events yet. Queue a draft campaign to start.') ]));
+    const pages=Math.max(1,Math.ceil((data.total||0)/25)),pager=$('automation-pagination');pager.classList.remove('hidden');
+    const prev=button('Previous',()=>{automationPage--;loadAutomation()});prev.disabled=automationPage<=1;const next=button('Next',()=>{automationPage++;loadAutomation()});next.disabled=automationPage>=pages;
+    pager.replaceChildren(prev,el('span','Page '+automationPage+' of '+pages+' · '+(data.total||0)+' events'),next);
+  }catch(err){if(seq===automationSequence&&current==='automation')list.replaceChildren(el('p',err.message),button('Retry',loadAutomation))}
+}
+$('automation-form').addEventListener('submit',async e=>{e.preventDefault();if(automationBusy)return;const b=$('automation-enqueue');const data={campaign_id:$('automation-campaign').value,industry:$('automation-industry').value.trim(),city:$('automation-city').value.trim(),limit:Number($('automation-limit').value),offer:$('automation-offer').value.trim()};
+  if(!data.campaign_id||!data.industry||!data.city||data.offer.length<10||data.offer.length>600||!Number.isInteger(data.limit)||data.limit<1||data.limit>20){automationNotice('Select a draft campaign and provide valid prospecting details.');return}
+  const fingerprint=JSON.stringify(data);busy(b,true,'Queuing…');automationBusy=true;
+  try{if(!automationPending||automationPending.fingerprint!==fingerprint)automationPending={fingerprint,key:automationKey()};
+    const result=await api('automation/events',{...data,idempotency_key:automationPending.key});if(result.sending_enabled!==false||!result.event_id)throw Error('Unexpected automation safety status.');
+    automationPending=null;automationNotice('Event queued · '+result.event_id+'. Use Run remaining steps or your external workflow. No email is sent.',true);automationPage=1;
+  }catch(err){automationNotice(err.message+' If the response was interrupted, retry the same form; its key is retained while this page remains open.')}
+  finally{automationBusy=false;busy(b,false);if(current==='automation')await loadAutomation()}
+});
+async function runAutomation(id,all,control){if(automationBusy)return;automationBusy=true;automationStop=false;busy(control,true,'Processing…');$('automation-enqueue').disabled=true;$('automation-stop').classList.remove('hidden');
+  try{let result;const max=all?21:1;for(let i=0;i<max&&!automationStop;i++){
+    if(i>0&&current!=='automation')break;
+    result=await api('automation/events/'+encodeURIComponent(id)+'/process',{});if(result.sending_enabled!==false||result.event_id!==id)throw Error('Unexpected automation safety status.');
+    automationNotice('Event '+result.status+'. '+automationSummary(result),result.status==='succeeded'||result.status==='queued');
+    if(result.status!=='queued')break;
+  }if(result&&(result.status==='processing'||result.status==='retryable'))automationNotice('Event '+result.status+'. Retry after '+(result.retry_after_seconds||1)+' seconds. No messages sent.');
+  if(automationStop)automationNotice('Stopped requesting steps. The current event is saved and can be resumed.');
+  }catch(err){automationNotice(err.message+' The event is durable; reload its status before retrying.')}
+  finally{automationBusy=false;busy(control,false);$('automation-enqueue').disabled=false;$('automation-stop').classList.add('hidden');if(current==='automation')await loadAutomation();await refreshStats()}
+}
+$('automation-stop').addEventListener('click',()=>{automationStop=true;automationNotice('Stopping after the current step. Its committed changes remain saved.')});
+
 async function loadAccount(){
   if(current!=='account')return;
   const box=$('account-results');
@@ -646,7 +733,7 @@ async function loadAccount(){
     };
   }catch(err){if(current==='account'&&seq===accountSequence)box.replaceChildren(el('p','Account settings unavailable: '+err.message),button('Retry',loadAccount))}
 }
-$('refresh').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Refreshing…');try{await refreshStats();if(configs[current])await loadRecords(current);else if(current==='analytics')await loadAnalytics();else if(current==='onboarding')await loadOnboarding();else if(current==='account')await loadAccount();else if(current==='reminders')await loadReminders()}finally{busy(b,false)}};
+$('refresh').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Refreshing…');try{await refreshStats();if(configs[current])await loadRecords(current);else if(current==='analytics')await loadAnalytics();else if(current==='onboarding')await loadOnboarding();else if(current==='account')await loadAccount();else if(current==='reminders')await loadReminders();else if(current==='automation'){await loadAutomationOptions();await loadAutomation()}}finally{busy(b,false)}};
 $('logout').onclick=async e=>{if(accountBusy){message('Please wait while your password change is in progress.');return}const b=e.currentTarget;busy(b,true,'Signing out…');try{const res=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',credentials:'same-origin'});if(!res.ok)throw Error('Sign out failed');location.replace('/')}catch(err){message(err.message);busy(b,false)}};
 showPage('companies');refreshStats();
 </script>

@@ -1,0 +1,8 @@
+{
+  "campaign_id": "replace-with-existing-campaign-id",
+  "industry": "salons",
+  "city": "Bengaluru",
+  "limit": 5,
+  "offer": "AI-assisted appointment scheduling and customer support for local businesses",
+  "idempotency_key": "example.owner-approved-event.001"
+}

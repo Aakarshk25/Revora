@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "revora-temporal-worker"
+version = "0.1.0"
+description = "Draft-only durable Revora prospecting workflow and n8n trigger bridge"
+requires-python = ">=3.11"
+dependencies = [
+  "temporalio>=1.38,<2",
+  "httpx>=0.27,<1",
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.34,<1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<9", "pytest-asyncio>=0.23,<1"]
+
+[project.scripts]
+revora-temporal-worker = "revora_temporal.worker:main"
+revora-temporal-trigger = "revora_temporal.gateway:main"
+revora-temporal = "revora_temporal.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

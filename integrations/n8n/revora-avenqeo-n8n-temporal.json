@@ -1,0 +1,153 @@
+{
+  "name": "Revora · Avenqeo event trigger to Temporal (alternative)",
+  "nodes": [
+    {
+      "id": "4257cc1b-c543-5576-8ea0-a75a523da432",
+      "name": "Run pilot manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "4c30976c-763d-50f6-995f-83f49e459e4b",
+      "name": "Daily at 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 10,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fad9594e-320d-52db-90c1-e057893aaf57",
+      "name": "Prepare bounded prospecting event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Replace the campaign ID with the owner-selected Revora campaign before publishing.\nconst campaign_id = 'REPLACE_WITH_REVORA_CAMPAIGN_ID';\nif (campaign_id.startsWith('REPLACE_')) throw new Error('Configure the existing Revora campaign ID first.');\nconst day = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date()).replace(/[^0-9]/g,'');\nreturn [{json:{campaign_id,industry:'salon',city:'Bengaluru',limit:5,offer:'an appointment enquiry assistant for salons: gather service and timing preferences, route booking conflicts to staff for human confirmation, and offer a short demo',idempotency_key:'avenqeo-salon-v1-'+day}}];"
+      }
+    },
+    {
+      "id": "94109f0b-be8b-5fa9-8c91-c14ae9a4f29e",
+      "name": "Start Temporal workflow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PRIVATE_TEMPORAL_BRIDGE/v1/workflows",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "TEMPORAL_HEADER_AUTH_ID",
+          "name": "Temporal bridge bearer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "9ff06200-ffa1-559f-ab47-61406b514103",
+      "name": "Verify durable workflow accepted",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json; if(r.sending_enabled!==false || !['started','already_started'].includes(r.status) || !r.workflow_id) throw new Error('Temporal bridge did not accept safe execution'); return [{json:{workflow_id:r.workflow_id,run_id:r.run_id,status:r.status,sending_enabled:false,approval_required:true,task:'Monitor in Temporal and Revora'}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Run pilot manually": {
+      "main": [
+        [
+          {
+            "node": "Prepare bounded prospecting event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily at 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Prepare bounded prospecting event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare bounded prospecting event": {
+      "main": [
+        [
+          {
+            "node": "Start Temporal workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Temporal workflow": {
+      "main": [
+        [
+          {
+            "node": "Verify durable workflow accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": 600
+  },
+  "pinData": {},
+  "tags": []
+}

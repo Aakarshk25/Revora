@@ -105,6 +105,17 @@ def _id():
     return secrets.token_hex(16)
 
 
+def _creation_id(record_id=None):
+    # Trusted internal automation may supply a deterministic record ID so a
+    # retry after a commit can identify its own write. Public API input fields
+    # never include this keyword; all existing callers generate random IDs.
+    if record_id is None:
+        return _id()
+    if not isinstance(record_id, str) or not re.fullmatch(r"[a-f0-9]{32}", record_id):
+        raise RecordError(422, "Invalid internal creation identifier")
+    return record_id
+
+
 def _data(input_, fields):
     if hasattr(input_, "model_dump"):
         input_ = input_.model_dump(exclude_unset=True)
@@ -313,7 +324,7 @@ async def _company_dupe(db, name, domain, exclude=""):
     return None, None
 
 
-async def create_company_record(s, data):
+async def create_company_record(s, data, *, record_id=None):
     data = _data(data, COMPANY_FIELDS)
     name, website = data.get("name", ""), data.get("website", "")
     if not name or not website:
@@ -327,7 +338,7 @@ async def create_company_record(s, data):
             existing, reason = await _company_dupe(db, name, domain)
             if existing:
                 return {"id": existing, "duplicate": True, "duplicate_by": reason}
-            id_ = _id()
+            id_ = _creation_id(record_id)
             now = _now()
             await db.execute("""INSERT INTO companies
                 (id,name,domain,website,location,industry,notes,source,source_url,phone,created_at,updated_at)
@@ -339,7 +350,7 @@ async def create_company_record(s, data):
     return {"id": id_, "duplicate": False}
 
 
-async def create_contact_record(s, data):
+async def create_contact_record(s, data, *, record_id=None):
     data = _data(data, CONTACT_FIELDS)
     company_id = data.get("company_id", "")
     if not company_id:
@@ -358,7 +369,7 @@ async def create_contact_record(s, data):
             if existing:
                 return {"id": existing["id"], "email_status": existing["email_status"] or "guess",
                         "duplicate": True, "duplicate_by": "email"}
-            id_, now = _id(), _now()
+            id_, now = _creation_id(record_id), _now()
             first, last, title = data.get("first_name", ""), data.get("last_name", ""), data.get("title", "")
             source = data.get("source") or "hosted_manual"
             await db.execute("""INSERT INTO prospects
@@ -551,7 +562,7 @@ async def delete_record(s, kind, record_id):
     return {"id": record_id, "deleted": True}
 
 
-async def create_draft_record(s,data, *, actor="owner"):
+async def create_draft_record(s,data, *, actor="owner", record_id=None):
     data = _data(data, {**DRAFT_FIELDS, "prospect_id": 100, "campaign_id": 100})
     if not all(data.get(key) for key in ("prospect_id","campaign_id","subject","body")):
         raise RecordError(422, "Contact, campaign, subject and body are required")
@@ -567,7 +578,7 @@ async def create_draft_record(s,data, *, actor="owner"):
                               (campaign["id"],person["id"]))
         if existing:
             raise RecordError(409,"A draft already exists for this contact and campaign")
-        id_, now = _id(), _now()
+        id_, now = _creation_id(record_id), _now()
         await db.execute("""INSERT INTO outbox (id,campaign_id,prospect_id,to_email,subject,body,status,created_at,updated_at)
                              VALUES (?,?,?,?,?,?,'pending_review',?,?)""",
                          (id_,campaign["id"],person["id"],_email(person["email"]),data["subject"],data["body"],now,now))

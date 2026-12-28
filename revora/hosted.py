@@ -36,6 +36,7 @@ from revora import hosted_discovery as discovery
 from revora import hosted_credentials as credentials
 from revora import hosted_scheduler as scheduler
 from revora import hosted_auth_limits as limits
+from revora import hosted_automation as automation
 
 storage.register_backend('turso', TursoBackend())
 WEB = Path(__file__).parent / 'web' / 'hosted.html'
@@ -306,6 +307,11 @@ app = FastAPI(title='Revora Hosted Pilot', docs_url=None, redoc_url=None, openap
 
 @app.exception_handler(records.RecordError)
 async def record_error_handler(request: Request, exc: records.RecordError):
+    return JSONResponse({'detail':exc.message}, status_code=exc.status_code)
+
+
+@app.exception_handler(automation.AutomationError)
+async def automation_error_handler(request: Request, exc: automation.AutomationError):
     return JSONResponse({'detail':exc.message}, status_code=exc.status_code)
 
 
@@ -740,5 +746,39 @@ async def cron_review_heartbeat(request: Request):
     if not scheduler.cron_authorized(request.headers.get('authorization','')):
         raise HTTPException(401,'Scheduler authentication required')
     return await scheduler.run_due(await state())
+
+
+async def automation_body(request: Request):
+    # Avoid validation errors that echo offers or arbitrary caller data.
+    try:
+        raw = await request.body()
+        if len(raw) > 8192: raise ValueError()
+        return await request.json()
+    except (ValueError, TypeError):
+        raise HTTPException(422, 'Invalid automation request') from None
+
+
+@app.post('/api/automation/events')
+async def api_enqueue_automation(request: Request):
+    return await automation.enqueue_event(await state(), await automation_body(request), actor=request.state.role)
+
+
+@app.post('/api/automation/events/{event_id}/process')
+async def api_process_automation(event_id: str, request: Request):
+    if await automation_body(request) != {}:
+        raise HTTPException(422, 'Processing accepts an empty JSON object only')
+    return await automation.process_event(await state(), event_id, actor=request.state.role)
+
+
+@app.get('/api/automation/events')
+async def api_list_automation(request: Request, page: int=1, page_size: int=25):
+    require_owner(request)
+    return await automation.list_events(await state(), actor=request.state.role, page=page, page_size=page_size)
+
+
+@app.get('/api/automation/events/{event_id}')
+async def api_get_automation(event_id: str, request: Request):
+    require_owner(request)
+    return await automation.get_event(await state(), event_id, actor=request.state.role)
 
 app.mount('/mcp', StatelessMCP())

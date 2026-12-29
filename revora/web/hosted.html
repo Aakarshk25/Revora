@@ -105,7 +105,7 @@
       <form id="form"></form>
       <details id="draft-generator" class="details hidden">
         <summary>Generate a personalized draft</summary>
-        <p class="muted">Use a source-based template with the saved company, location and your offer. No external AI generation or sending. Review and edit the draft before approving.</p>
+        <p class="muted">Use a source-based template with the saved company, location and your offer. Generated drafts follow official company-mail structure (observation, problem, solution, free-demo CTA) and include your full signature (name, title, company, website, Instagram, email). If a PDF attachment is configured, it is attached when an approved draft is sent and the draft mentions it. No external AI generation. Review and edit before approving.</p>
         <form id="generator-form">
           <label>Campaign<select id="generator-campaign" required></select></label>
           <label>Search contacts<input id="generator-search" type="search" maxlength="200" placeholder="Find a contact"></label>
@@ -327,9 +327,9 @@ const configs={
     sorts:[['created_at','Created'],['updated_at','Updated'],['first_name','First name'],['last_name','Last name'],['email','Email'],['company','Company'],['status','Status'],['email_status','Email status']],
     statuses:[['','All statuses'],['new','New'],['queued','Queued (historical)'],['contacted','Contacted'],['replied','Replied'],['meeting','Meeting'],['closed','Closed'],['lost','Lost'],['qualified','Qualified']],
     csv:'Required headers: company_id, email. Optional: first_name, last_name, title, phone, whatsapp, source_url, notes. Export companies to find their IDs.'},
-  campaigns:{title:'Campaign',hint:'Create a draft-only campaign. Sending stays gated until SMTP is configured.',
+  campaigns:{title:'Campaign',hint:'Create a draft-only campaign. Sending stays gated until SMTP is configured; a configured PDF attachment (REVORA_ATTACHMENT_URL) is included with approved sends.',
     fields:[['name','Campaign name',1,'text',200],['offer','Offer / service',0,'textarea',1000],['audience','Audience',0,'text',500],['follow_up_days','Follow-up after (days)',0,'number',30]]},
-  drafts:{title:'Draft',hint:'Compose a personal message for human review. Approval will never send the message in this pilot.',
+  drafts:{title:'Draft',hint:'Compose a personal message for human review. Include your signature: name, Founder, Avenqeo AI, website https://avenqeo-ai.in, Instagram https://instagram.com/avenqeo.ai, email info@avenqeo-ai.in. A configured PDF attachment is included when an approved draft is sent.',
     fields:[['campaign_id','Campaign',1,'campaigns'],['prospect_id','Contact',1,'contacts'],['subject','Subject',1,'text',300],['body','Message',1,'textarea',15000]],
     sorts:[['created_at','Created'],['updated_at','Updated'],['subject','Subject'],['to_email','Recipient'],['status','Status']],
     statuses:[['','All statuses'],['pending_review','Pending review'],['approved_draft_only','Approved — draft only'],['rejected','Rejected']],
@@ -601,6 +601,7 @@ async function loadAnalytics(){const seq=++analyticsSequence,box=$('analytics-re
 async function loadReplies(){const box=$('replies-results');box.replaceChildren(el('p','Loading reply status…'));
   try{const d=await api('replies');box.replaceChildren(el('h3',d.replies_available?'Reply inbox connected':'Reply inbox not connected yet'));
   notice(box,d.note||'');detail(box,'IMAP configured',d.imap_configured?'Yes':'No');
+  try{const st=await api('sending/status');detail(box,'PDF attachment',st.attachment_configured?('Configured — '+st.attachment_name+' will be attached to approved sends'):'Not configured (set REVORA_ATTACHMENT_URL)')}catch(e){}
   if(!(d.items||[]).length)notice(box,'No replies to show.')}catch(e){box.replaceChildren(el('p',e.message))}}
 async function loadOnboarding(){const seq=++onboardingSequence,box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding'||seq!==onboardingSequence)return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
   const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts',agent:'connect'};

@@ -1,1 +1,1 @@
-{"framework": "fastapi", "regions": ["bom1"], "functions": {"revora/hosted.py": {"maxDuration": 60, "includeFiles": "revora/web/hosted*"}}, "crons": [{"path": "/api/cron/review-heartbeat", "schedule": "0 4 * * *"}, {"path": "/api/cron/reply-sync", "schedule": "*/15 * * * *"}]}
+{"framework": "fastapi", "regions": ["bom1"], "functions": {"revora/hosted.py": {"maxDuration": 60, "includeFiles": "revora/web/hosted*"}}, "crons": [{"path": "/api/cron/review-heartbeat", "schedule": "0 4 * * *"}, {"path": "/api/cron/reply-sync", "schedule": "30 4 * * *"}]}

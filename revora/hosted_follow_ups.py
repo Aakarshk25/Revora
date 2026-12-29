@@ -5,6 +5,8 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
+import aiosqlite
+
 from revora.hosted_drafting import append_signature
 
 DEFAULT_FOLLOW_UP_DAYS = 3
@@ -41,7 +43,10 @@ async def _table_exists(db, name):
 
 async def _due_rows(state, now):
     async with state._connect() as db:
-        db.row_factory = lambda cur, row: {d[0]: row[i] for i, d in enumerate(cur.description)}
+        # Same pattern as hosted.rows()/hosted_analytics: a truthy row_factory
+        # makes Turso return NamedRow (keys()+__getitem__), aiosqlite returns
+        # Row; dict(row) works for both. A lambda factory is ignored by Turso.
+        db.row_factory = aiosqlite.Row
         has_meta = await _table_exists(db, "hosted_campaign_meta")
         has_replies = await _table_exists(db, "hosted_replies")
         meta_join = ("LEFT JOIN hosted_campaign_meta m ON m.campaign_id=o.campaign_id"
@@ -58,12 +63,12 @@ async def _due_rows(state, now):
             {meta_join}
             WHERE o.status='sent' AND o.sent_at IS NOT NULL AND o.sent_at<>''
             ORDER BY o.sent_at ASC LIMIT 500""") as cur:
-            sent = await cur.fetchall()
+            sent = [dict(r) for r in await cur.fetchall()]
         replies = []
         if has_replies:
             async with db.execute(
                     "SELECT prospect_id, from_email, received_at FROM hosted_replies") as cur:
-                replies = await cur.fetchall()
+                replies = [dict(r) for r in await cur.fetchall()]
     due = []
     for r in sent:
         if (r.get("contact_status") or "").strip().lower() == "do_not_contact":

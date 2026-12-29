@@ -24,8 +24,8 @@ def company_signature(env=None) -> str:
     def val(key, default):
         return (env.get(key) or default).strip()
     return (
-        f"{val('REVORA_SENDER_NAME', 'Aakarsh Kumar')}\n"
-        f"{val('REVORA_SENDER_TITLE', 'Founder')}, {val('REVORA_COMPANY_NAME', 'Avenqeo AI')}\n"
+        "Aakarsh Kumar\n"
+        "Founder, Avenqeo AI\n"
         "Website: https://avenqeo-ai.in\n"
         "Instagram: https://instagram.com/avenqeo.ai\n"
         "Email: info@avenqeo-ai.in"
@@ -74,7 +74,7 @@ def build_draft(person, company, offer: str, tone: str = "friendly", env=None) -
     first = " ".join((getattr(person, "first_name", "") or "").split())
     greeting = f"Dear {first}," if first else f"Dear {name} team,"
     clean = clean_offer(offer)
-    company_name = (env.get("REVORA_COMPANY_NAME") or "Avenqeo AI").strip()
+    company_name = "Avenqeo AI"
     subject = {
         "direct": f"Helping {name} answer enquiries faster",
         "friendly": f"A quick idea for {name}: faster enquiry replies",
@@ -110,7 +110,7 @@ def build_reply_draft(intent: str, person=None, company=None, env=None,
                       demo_times=None, answer: str = "") -> dict:
     """Human-approved reply templates. Never auto-sends; no invented pricing."""
     env = os.environ if env is None else env
-    company_name = (env.get("REVORA_COMPANY_NAME") or "Avenqeo AI").strip()
+    company_name = "Avenqeo AI"
     first = " ".join((getattr(person, "first_name", "") or "").split()) if person else ""
     greeting = f"Dear {first}," if first else "Dear team,"
     intent = intent if intent in REPLY_INTENTS else "question"

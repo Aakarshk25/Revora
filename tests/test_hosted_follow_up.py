@@ -101,6 +101,32 @@ def test_generate_blocked_when_not_due(state, draft_id):
     assert exc.value.status_code == 409
 
 
+def test_turso_named_rows(state):
+    """Regression: live Turso returns NamedRow (no .get); lambda row_factory
+    was ignored there and Follow-ups 503'd. Drive the real Turso adapter
+    over sqlite3 so rows come back as NamedRow exactly like production."""
+    import sqlite3
+
+    from revora.turso_backend import Connection
+
+    class TursoState:
+        @asynccontextmanager
+        async def _connect(self):
+            conn = await Connection(
+                lambda: sqlite3.connect(state.path),
+                row_type=sqlite3.Row,
+                integrity=sqlite3.IntegrityError).start()
+            try:
+                yield conn
+            finally:
+                await conn.close()
+
+    result = asyncio.run(list_follow_ups(TursoState(), now=NOW))
+    assert [i["draft_id"] for i in result["items"]] == ["d_due"]
+    generated = asyncio.run(generate_follow_up_draft(TursoState(), "d_due", now=NOW))
+    assert generated["status"] == "pending_review"
+
+
 def test_ui_and_routes_present():
     assert 'data-page="followups"' in HTML and "Generate follow-up draft" in HTML
     src = Path("revora/hosted.py").read_text()

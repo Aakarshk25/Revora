@@ -26,9 +26,9 @@ def company_signature(env=None) -> str:
     return (
         f"{val('REVORA_SENDER_NAME', 'Aakarsh Kumar')}\n"
         f"{val('REVORA_SENDER_TITLE', 'Founder')}, {val('REVORA_COMPANY_NAME', 'Avenqeo AI')}\n"
-        f"Website: {val('REVORA_COMPANY_WEBSITE', 'https://avenqeo-ai.in')}\n"
-        f"Instagram: {val('REVORA_COMPANY_INSTAGRAM', 'https://instagram.com/avenqeo.ai')}\n"
-        f"Email: {val('REVORA_COMPANY_EMAIL', 'info@avenqeo-ai.in')}"
+        "Website: https://avenqeo-ai.in\n"
+        "Instagram: https://instagram.com/avenqeo.ai\n"
+        "Email: info@avenqeo-ai.in"
     )
 
 

@@ -25,6 +25,21 @@ from revora.hosted_drafting import build_reply_draft
 MAX_SYNC = 20
 MAX_BODY = 10000
 
+# Automated/transactional senders are never lead replies.
+_AUTOMATED_LOCAL = re.compile(
+    r"(?i)(^|[._+-])(no[._-]?reply|do[._-]?not[._-]?reply|notifications?|"
+    r"messages[._-]?noreply|updates[._-]?noreply|onboarding|transactional)([._+-]|$)")
+_REPLY_SUBJECT = re.compile(r"(?i)^\s*re\s*:")
+
+
+def is_automated_sender(from_email: str) -> bool:
+    local = (from_email or "").strip().lower().split("@")[0]
+    return bool(_AUTOMATED_LOCAL.search(local))
+
+
+def is_reply_subject(subject: str) -> bool:
+    return bool(_REPLY_SUBJECT.match(subject or ""))
+
 
 class ReplyError(Exception):
     def __init__(self, status_code: int, message: str):
@@ -196,23 +211,33 @@ async def sync_replies(s, env=None, imap_factory=None, limit: int = MAX_SYNC) ->
         raise ReplyError(409, "Reply inbox is not connected: set "
                               "REVORA_IMAP_USERNAME/PASSWORD to enable sync.")
     messages = await asyncio.to_thread(fetch_messages, cfg, limit, imap_factory)
-    stored = duplicates = drafts_created = marked_dnc = 0
+    stored = duplicates = drafts_created = marked_dnc = skipped = 0
+    skipped_automated = skipped_not_reply = 0
     items = []
     now = datetime.now(timezone.utc).isoformat()
     async with s._connect() as db:
         await _ensure_table(db)
         for m in messages:
-            async with db.execute("SELECT id FROM hosted_replies WHERE message_id=?",
-                                  (m["message_id"],)) as cur:
-                if await cur.fetchone():
-                    duplicates += 1
-                    continue
+            if is_automated_sender(m["from_email"]):
+                skipped += 1
+                skipped_automated += 1
+                continue
             prospect = None
             if m["from_email"]:
                 async with db.execute(
                         "SELECT id,company_id,first_name,company FROM prospects "
                         "WHERE LOWER(TRIM(email))=?", (m["from_email"],)) as cur:
                     prospect = await cur.fetchone()
+            # Only real replies: known contact, or a Re: thread.
+            if not prospect and not is_reply_subject(m["subject"]):
+                skipped += 1
+                skipped_not_reply += 1
+                continue
+            async with db.execute("SELECT id FROM hosted_replies WHERE message_id=?",
+                                  (m["message_id"],)) as cur:
+                if await cur.fetchone():
+                    duplicates += 1
+                    continue
             person = SimpleNamespace(first_name=prospect[2] if prospect else
                                      (m["from_name"].split()[0] if m["from_name"] else ""))
             company = SimpleNamespace(name=prospect[3] if prospect and prospect[3] else "")
@@ -244,6 +269,8 @@ async def sync_replies(s, env=None, imap_factory=None, limit: int = MAX_SYNC) ->
                           "status": "pending_review"})
         await db.commit()
     return {"fetched": len(messages), "stored": stored, "duplicates": duplicates,
+            "skipped": skipped, "skipped_automated": skipped_automated,
+            "skipped_not_reply": skipped_not_reply,
             "drafts_created": drafts_created, "marked_do_not_contact": marked_dnc,
             "items": items, "sending_enabled": False,
             "note": "Suggested replies are pending your approval. Nothing was sent."}

@@ -598,11 +598,25 @@ async function loadAnalytics(){const seq=++analyticsSequence,box=$('analytics-re
   const next=button('Next',()=>{analyticsOffset+=25;loadAnalytics()});next.disabled=!p.has_more;nav.append(prev,el('span',(p.total||0)+' campaigns'),next);box.append(nav)
   }catch(e){if(current==='analytics'&&seq===analyticsSequence)box.replaceChildren(el('p',e.message),button('Retry',loadAnalytics))}
 }
-async function loadReplies(){const box=$('replies-results');box.replaceChildren(el('p','Loading reply status…'));
+async function loadReplies(){const box=$('replies-results');box.replaceChildren(el('p','Loading replies…'));
   try{const d=await api('replies');box.replaceChildren(el('h3',d.replies_available?'Reply inbox connected':'Reply inbox not connected yet'));
   notice(box,d.note||'');detail(box,'IMAP configured',d.imap_configured?'Yes':'No');
+  const syncBtn=button('Sync replies',async()=>{busy(syncBtn,true,'Syncing…');
+    try{const r=await api('replies/sync',{});message('Synced: '+r.stored+' new repl'+(r.stored===1?'y':'ies')+', '+r.duplicates+' duplicate(s). Suggested replies are pending your approval. Nothing was sent.',true);await loadReplies()}
+    catch(e){message(e.message);busy(syncBtn,false)}},'primary');
+  syncBtn.disabled=!d.imap_configured;box.append(syncBtn);
   try{const st=await api('sending/status');detail(box,'PDF attachment',st.attachment_configured?('Configured — '+st.attachment_name+' will be attached to approved sends'):'Not configured (set REVORA_ATTACHMENT_URL)')}catch(e){}
-  if(!(d.items||[]).length)notice(box,'No replies to show.')}catch(e){box.replaceChildren(el('p',e.message))}}
+  const labels={interested:'Interested',price:'Asking price',not_interested:'Not interested / opt-out',question:'Question'};
+  for(const r of d.items||[]){const card=el('article');card.className='record';
+    card.append(el('strong',r.subject||'(no subject)'),pill(labels[r.classification]||r.classification||'Question',r.classification==='not_interested'?'warning':'good'));
+    detail(card,'From',(r.from_name?r.from_name+' ':'')+(r.from_email||''));detail(card,'Received',r.received_at);
+    detail(card,'Matched contact',r.prospect_id?'Yes':'No — sender not in contacts');
+    if(r.body){card.append(el('h4','Their reply'));const b=el('p',r.body.slice(0,1500));b.className='muted';card.append(b)}
+    card.append(el('h4','Suggested reply (pending your approval — nothing auto-sends)'));
+    detail(card,'Subject',r.suggested_subject);
+    const sb=el('p',r.suggested_body||'');sb.style.whiteSpace='pre-wrap';card.append(sb);
+    notice(card,'Review and approve this reply draft in Drafts before any send.');box.append(card)}
+  if(!(d.items||[]).length)notice(box,'No replies yet. Sync after a lead replies to see it here with a suggested answer.')}catch(e){box.replaceChildren(el('p',e.message))}}
 async function loadOnboarding(){const seq=++onboardingSequence,box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding'||seq!==onboardingSequence)return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
   const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts',agent:'connect'};
   for(const step of data.steps||[]){const li=el('li'),title=el('span',step.title);title.className='step-title';li.append(pill(step.complete?'Done':'Pending',step.complete?'good':'warning'),title);if(!step.complete&&pages[step.id])li.append(button('Open',()=>showPage(pages[step.id])));steps.append(li)}

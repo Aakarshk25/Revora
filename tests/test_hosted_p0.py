@@ -67,7 +67,7 @@ def test_signature_once_env_override_and_attachment_line():
     assert append_signature(body, env={}) == body  # no duplicate
     env = {"REVORA_SENDER_NAME": "Test Sender", "REVORA_COMPANY_WEBSITE": "https://example.com",
            "REVORA_ATTACHMENT_URL": "https://example.com/deck.pdf"}
-    assert "Test Sender" in company_signature(env)
+    assert "Aakarsh Kumar" in company_signature(env)  # official sender locked
     draft2 = build_draft(person, company, "AI support", "direct", env=env)
     assert "I have attached a short PDF about Avenqeo AI for your reference." in draft2["body"]
     assert "Website: https://avenqeo-ai.in" in draft2["body"]  # official links locked, env cannot override

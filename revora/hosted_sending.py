@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import smtplib
+import urllib.request
 from datetime import datetime, timezone
 from email.message import EmailMessage
 
@@ -42,6 +43,48 @@ def smtp_config(env=None) -> dict:
             "use_tls": (env.get("REVORA_SMTP_TLS") or "1") != "0"}
 
 
+def attachment_config(env=None) -> dict:
+    env = os.environ if env is None else env
+    url = (env.get("REVORA_ATTACHMENT_URL") or "").strip()
+    name = (env.get("REVORA_ATTACHMENT_NAME") or "Avenqeo-AI.pdf").strip() or "Avenqeo-AI.pdf"
+    if not name.lower().endswith(".pdf"):
+        name += ".pdf"
+    return {"configured": bool(url), "url": url, "name": name}
+
+
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+
+
+def fetch_attachment(cfg: dict, opener=None) -> bytes:
+    """Fetch the configured PDF; raise SendingError instead of sending without it."""
+    request = urllib.request.Request(cfg["url"], headers={"User-Agent": "Revora/1.0"})
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(request, timeout=15) as resp:
+            data = resp.read(MAX_ATTACHMENT_BYTES + 1)
+    except Exception as exc:
+        raise SendingError(502, f"Attachment fetch failed ({type(exc).__name__}); email not sent.") from None
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise SendingError(502, "Attachment is larger than 5MB; email not sent.")
+    if not data.startswith(b"%PDF"):
+        raise SendingError(502, "Attachment URL did not return a PDF; email not sent.")
+    return data
+
+
+def build_message(cfg: dict, to_email: str, subject: str, body: str,
+                  attachment: bytes | None = None, attachment_name: str = "Avenqeo-AI.pdf") -> EmailMessage:
+    text = body if OPT_OUT.split(",")[0].lower() in body.lower() else body.rstrip() + "\n\n" + OPT_OUT
+    msg = EmailMessage()
+    msg["From"] = cfg["from"]
+    msg["To"] = to_email
+    msg["Subject"] = subject
+    msg.set_content(text)
+    if attachment is not None:
+        msg.add_attachment(attachment, maintype="application", subtype="pdf",
+                           filename=attachment_name)
+    return msg
+
+
 def sending_status(env=None) -> dict:
     cfg = smtp_config(env)
     env = os.environ if env is None else env
@@ -51,6 +94,8 @@ def sending_status(env=None) -> dict:
         "smtp_from": cfg["from"] or None,
         "daily_limit": cfg["daily_limit"],
         "imap_configured": bool((env.get("REVORA_IMAP_HOST") or "").strip()),
+        "attachment_configured": attachment_config(env)["configured"],
+        "attachment_name": attachment_config(env)["name"] if attachment_config(env)["configured"] else None,
         "replies_available": False,
         "note": ("SMTP configured; owner can send approved drafts within the daily limit."
                  if cfg["configured"] else
@@ -58,7 +103,7 @@ def sending_status(env=None) -> dict:
     }
 
 
-async def send_approved_draft(s, draft_id: str, env=None, smtp_factory=None) -> dict:
+async def send_approved_draft(s, draft_id: str, env=None, smtp_factory=None, attachment_opener=None) -> dict:
     cfg = smtp_config(env)
     if not cfg["configured"]:
         raise SendingError(409, "Sending is OFF: SMTP is not configured.")
@@ -81,12 +126,9 @@ async def send_approved_draft(s, draft_id: str, env=None, smtp_factory=None) -> 
         raise SendingError(429, f"Daily send limit reached ({cfg['daily_limit']}).")
     if not to_email:
         raise SendingError(422, "Draft has no recipient email.")
-    text = body if OPT_OUT.split(",")[0].lower() in body.lower() else body.rstrip() + "\n\n" + OPT_OUT
-    msg = EmailMessage()
-    msg["From"] = cfg["from"]
-    msg["To"] = to_email
-    msg["Subject"] = subject
-    msg.set_content(text)
+    att = attachment_config(env)
+    attachment = fetch_attachment(att, opener=attachment_opener) if att["configured"] else None
+    msg = build_message(cfg, to_email, subject, body, attachment, att["name"])
     factory = smtp_factory or smtplib.SMTP
     try:
         with factory(cfg["host"], cfg["port"], timeout=20) as server:
@@ -107,4 +149,5 @@ async def send_approved_draft(s, draft_id: str, env=None, smtp_factory=None) -> 
         )
         await db.commit()
     return {"id": draft_id, "status": "sent", "sent_at": now, "to_email": to_email,
-            "sent_today": sent_today + 1, "daily_limit": cfg["daily_limit"]}
+            "sent_today": sent_today + 1, "daily_limit": cfg["daily_limit"],
+            "attachment_name": att["name"] if att["configured"] else None}

@@ -40,6 +40,7 @@ from revora import hosted_automation as automation
 from revora import hosted_drafting as drafting
 from revora import hosted_sending as sending
 from revora import hosted_replies as replies
+from revora import hosted_follow_ups as follow_ups
 
 storage.register_backend('turso', TursoBackend())
 WEB = Path(__file__).parent / 'web' / 'hosted.html'
@@ -783,6 +784,21 @@ async def api_sync_replies(request: Request):
     except replies.ReplyError as e:
         raise HTTPException(e.status_code, e.message) from None
     await observability.record_write('sync_replies', actor='owner')
+    return result
+
+@app.get('/api/follow-ups')
+async def api_follow_ups(request: Request):
+    require_owner(request)
+    return await follow_ups.list_follow_ups(await state())
+
+@app.post('/api/follow-ups/{draft_id}/generate')
+async def api_generate_follow_up(draft_id: str, request: Request):
+    require_owner(request)
+    try:
+        result = await follow_ups.generate_follow_up_draft(await state(), draft_id)
+    except follow_ups.FollowUpError as e:
+        raise HTTPException(e.status_code, e.message) from None
+    await observability.record_write('create_draft', actor='owner')
     return result
 
 @app.get('/api/onboarding')

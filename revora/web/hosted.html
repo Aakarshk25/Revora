@@ -91,6 +91,7 @@
     <button type="button" data-page="automation">Automation</button>
     <button type="button" data-page="analytics">Analytics</button>
     <button type="button" data-page="replies">Replies</button>
+    <button type="button" data-page="followups">Follow-ups</button>
     <button type="button" data-page="reminders">Review reminders</button>
     <button type="button" data-page="onboarding">Setup checklist</button>
     <button type="button" data-page="connect">Agent connection</button>
@@ -244,6 +245,11 @@
     <p class="section-kicker">Reply inbox</p><h2>Replies</h2>
     <div id="replies-results" aria-live="polite"><p class="loading">Loading reply status…</p></div>
   </section>
+  <section class="pane hidden" id="followups">
+    <p class="section-kicker">Follow-up due</p><h2>Follow-ups</h2>
+    <p class="muted">Sent emails with no reply after the campaign waiting period. Generating creates a pending-review draft only; nothing is sent without your approval.</p>
+    <div id="followups-results" aria-live="polite"><p class="loading">Loading follow-ups…</p></div>
+  </section>
   <section class="pane hidden" id="onboarding">
     <p class="section-kicker">Single-owner pilot</p>
     <h2>Setup checklist</h2>
@@ -340,7 +346,7 @@ const defaults=()=>({q:'',status:'',email_status:'',location:'',industry:'',sort
 const filters={companies:defaults(),contacts:defaults(),drafts:defaults()};
 let current='companies',listSequence=0,statsSequence=0,editing=null,formSequence=0;
 let cache={companies:[],contacts:[],campaigns:[]},latestStatus=null,analyticsOffset=0;
-const panelIds=['workspace','discovery','analytics','onboarding','connect','account','reminders','automation','replies'];
+const panelIds=['workspace','discovery','analytics','onboarding','connect','account','reminders','automation','replies','followups'];
 let analyticsSequence=0,onboardingSequence=0,accountSequence=0,accountBusy=false,remindersSequence=0,reminderOptionsSequence=0;
 
 function renderTotals(data){$('cards').replaceChildren(card('Companies',data.companies),card('Contacts',data.contacts),card('Campaigns',data.campaigns),card('Awaiting review',data.pending_drafts))}
@@ -503,6 +509,7 @@ function showPage(page){if(!configs[page]&&!panelIds.includes(page))return;if(ac
   else if(page==='analytics'){analyticsOffset=0;loadAnalytics()}
   else if(page==='onboarding')loadOnboarding();
   else if(page==='replies')loadReplies();
+  else if(page==='followups')loadFollowUps();
   else if(page==='account')loadAccount();
   else if(page==='automation'){if(previous!=='automation')automationPage=1;loadAutomationOptions();loadAutomation()}
   else if(page==='reminders'){if(previous!=='reminders'){reminderPage=1;setReminderMinimum()}loadReminderOptions();loadReminders()}
@@ -625,6 +632,18 @@ async function loadReplies(){const box=$('replies-results');box.replaceChildren(
     else if(r.reply_draft_id){const asBtn=button('Approve & Send reply',async()=>{if(!await confirmAction('Approve and send this reply to '+(r.from_email||'the sender')+' now? This is a real email.','Approve & Send'))return;busy(asBtn,true,'Sending…');try{const res=await api('drafts/'+encodeURIComponent(r.reply_draft_id)+'/approve-and-send',{});message('Email sent to '+res.to_email+'.',true);await loadReplies()}catch(e){message(e.message);busy(asBtn,false)}},'primary');card.append(asBtn);notice(card,'One tap approves and sends. Or edit first in Drafts.')}
     box.append(card)}
   if(!(d.items||[]).length)notice(box,'No replies yet. Sync after a lead replies to see it here with a suggested answer.')}catch(e){box.replaceChildren(el('p',e.message))}}
+async function loadFollowUps(){const box=$('followups-results');box.replaceChildren(el('p','Loading follow-ups…'));
+  try{const d=await api('follow-ups');box.replaceChildren();notice(box,d.note||'');
+  if(!(d.items||[]).length)notice(box,'No follow-ups due. Sent emails appear here after the waiting period if no reply arrived.');
+  for(const r of d.items||[]){const card=el('article');card.className='record';
+    card.append(el('strong',(r.contact_name||r.to_email||'Contact')+(r.company?' · '+r.company:'')),pill(r.days_overdue+' day(s) overdue','warning'));
+    detail(card,'Email',r.to_email);detail(card,'Campaign',r.campaign_name||r.campaign_id);detail(card,'Original subject',r.subject);
+    detail(card,'Sent',r.sent_at);detail(card,'Due since',r.due_at);
+    const btn=button('Generate follow-up draft',async()=>{busy(btn,true,'Generating…');
+      try{const res=await api('follow-ups/'+encodeURIComponent(r.draft_id)+'/generate',{});
+        message('Follow-up draft created for '+res.to_email+' — pending your approval in Drafts. Nothing was sent.',true);await loadFollowUps();await refreshStats()}
+      catch(e){message(e.message);busy(btn,false)}},'primary');
+    card.append(btn);box.append(card)}}catch(e){box.replaceChildren(el('p',e.message))}}
 async function loadOnboarding(){const seq=++onboardingSequence,box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding'||seq!==onboardingSequence)return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
   const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts',agent:'connect'};
   for(const step of data.steps||[]){const li=el('li'),title=el('span',step.title);title.className='step-title';li.append(pill(step.complete?'Done':'Pending',step.complete?'good':'warning'),title);if(!step.complete&&pages[step.id])li.append(button('Open',()=>showPage(pages[step.id])));steps.append(li)}

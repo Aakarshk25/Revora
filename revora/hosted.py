@@ -39,6 +39,7 @@ from revora import hosted_auth_limits as limits
 from revora import hosted_automation as automation
 from revora import hosted_drafting as drafting
 from revora import hosted_sending as sending
+from revora import hosted_replies as replies
 
 storage.register_backend('turso', TursoBackend())
 WEB = Path(__file__).parent / 'web' / 'hosted.html'
@@ -740,10 +741,17 @@ async def api_send_draft(draft_id: str, request: Request):
 @app.get('/api/replies')
 async def api_replies(request: Request):
     require_owner(request)
-    status = sending.sending_status()
-    return {'items': [], 'imap_configured': status['imap_configured'],
-            'replies_available': False,
-            'note': 'Reply inbox is not connected yet. Set REVORA_IMAP_HOST/USERNAME/PASSWORD; ingestion is a follow-up.'}
+    return await replies.list_replies(await state())
+
+@app.post('/api/replies/sync')
+async def api_sync_replies(request: Request):
+    require_owner(request)
+    try:
+        result = await replies.sync_replies(await state())
+    except replies.ReplyError as e:
+        raise HTTPException(e.status_code, e.message) from None
+    await observability.record_write('sync_replies', actor='owner')
+    return result
 
 @app.get('/api/onboarding')
 async def api_onboarding(request: Request):

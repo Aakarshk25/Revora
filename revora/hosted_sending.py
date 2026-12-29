@@ -93,10 +93,10 @@ def sending_status(env=None) -> dict:
         "smtp_configured": cfg["configured"],
         "smtp_from": cfg["from"] or None,
         "daily_limit": cfg["daily_limit"],
-        "imap_configured": bool((env.get("REVORA_IMAP_HOST") or "").strip()),
+        "imap_configured": bool((env.get("REVORA_IMAP_USERNAME") or "").strip() and (env.get("REVORA_IMAP_PASSWORD") or "")),
         "attachment_configured": attachment_config(env)["configured"],
         "attachment_name": attachment_config(env)["name"] if attachment_config(env)["configured"] else None,
-        "replies_available": False,
+        "replies_available": bool((env.get("REVORA_IMAP_USERNAME") or "").strip() and (env.get("REVORA_IMAP_PASSWORD") or "")),
         "note": ("SMTP configured; owner can send approved drafts within the daily limit."
                  if cfg["configured"] else
                  "Sending is OFF. Set REVORA_SMTP_HOST/FROM/USERNAME/PASSWORD to enable."),

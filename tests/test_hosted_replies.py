@@ -6,6 +6,7 @@ import aiosqlite
 import pytest
 
 from revora.hosted_replies import (ReplyError, classify_reply, imap_config,
+                                   is_automated_sender, is_reply_subject,
                                    list_replies, parse_message, replies_status,
                                    sync_replies)
 
@@ -101,26 +102,27 @@ def test_classify_and_parse():
 
 def test_sync_stores_classifies_drafts_and_dedupes(state):
     result = asyncio.run(sync_replies(state, env=ENV, imap_factory=FakeIMAP))
-    assert result["fetched"] == 4 and result["stored"] == 4
-    assert result["drafts_created"] == 4 and result["marked_do_not_contact"] == 1
+    assert result["fetched"] == 4 and result["stored"] == 3
+    assert result["skipped"] == 1 and result["skipped_not_reply"] == 1
+    assert result["drafts_created"] == 3 and result["marked_do_not_contact"] == 1
     assert result["sending_enabled"] is False
     classes = {i["from_email"]: i["classification"] for i in result["items"]}
     assert classes["other@shop.example"] == "not_interested"
-    assert classes["new@lead.example"] == "question"
+    assert "new@lead.example" not in classes  # unknown + non-Re: skipped
 
     again = asyncio.run(sync_replies(state, env=ENV, imap_factory=FakeIMAP))
-    assert again["stored"] == 0 and again["duplicates"] == 4
+    assert again["stored"] == 0 and again["duplicates"] == 3 and again["skipped"] == 1
 
     async def check():
         listed = await list_replies(state, env=ENV)
-        assert len(listed["items"]) == 4 and listed["imap_configured"] is True
+        assert len(listed["items"]) == 3 and listed["imap_configured"] is True
         price = [i for i in listed["items"] if i["classification"] == "price"][0]
         assert "₹" not in price["suggested_body"]
         assert "Aakarsh Kumar" in price["suggested_body"]
         async with state._connect() as db:
             async with db.execute("SELECT status,kind FROM outbox") as cur:
                 rows = await cur.fetchall()
-            assert len(rows) == 4
+            assert len(rows) == 3
             assert all(r == ("pending_review", "reply") for r in rows)  # never auto-sent
             async with db.execute("SELECT status FROM prospects WHERE id='p2'") as cur:
                 assert (await cur.fetchone())[0] == "do_not_contact"
@@ -138,3 +140,39 @@ def test_ui_sync_button_and_approval_note():
     assert "replies/sync" in HTML
     assert "nothing auto-sends" in HTML
     assert "Suggested reply (pending your approval" in HTML
+
+
+def test_automated_sender_detection():
+    for addr in ("noreply@x.com", "no-reply@x.com", "notifications@github.com",
+                 "messages-noreply@linkedin.com", "updates-noreply@x.com",
+                 "onboarding@x.com", "transactional@x.com", "google-noreply@x.com"):
+        assert is_automated_sender(addr), addr
+    assert not is_automated_sender("priya@clinic.example")
+    assert is_reply_subject("Re: demo") and is_reply_subject("RE: demo")
+    assert not is_reply_subject("Question")
+
+
+def test_sync_skips_automated_and_non_replies(state):
+    msgs = [
+        raw("a1@x", "noreply@github.com", "Re: build failed", "workflow failed"),
+        raw("a2@x", "notifications@x.com", "Re: hi", "notice"),
+        raw("a3@x", "messages-noreply@linkedin.com", "You have a message", "hi"),
+        raw("a4@x", "onboarding@x.com", "Welcome", "hi"),
+        raw("a5@x", "stranger@shop.example", "Re: demo", "What is the price?"),
+        raw("a6@x", "priya@clinic.example", "Hello", "Interested, book a demo"),
+        raw("a7@x", "cold@shop.example", "Offer for you", "buy now"),
+    ]
+
+    class Fake(FakeIMAP):
+        def search(self, charset, criterion):
+            return "OK", [" ".join(str(i + 1) for i in range(len(msgs))).encode()]
+
+        def fetch(self, msg_id, spec):
+            return "OK", [(b"1 (RFC822 {100}", msgs[int(msg_id) - 1]), b")"]
+
+    result = asyncio.run(sync_replies(state, env=ENV, imap_factory=Fake))
+    assert result["fetched"] == 7 and result["stored"] == 2
+    assert result["skipped"] == 5
+    assert result["skipped_automated"] == 4 and result["skipped_not_reply"] == 1
+    senders = {i["from_email"] for i in result["items"]}
+    assert senders == {"stranger@shop.example", "priya@clinic.example"}

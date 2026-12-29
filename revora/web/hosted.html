@@ -74,7 +74,7 @@
 <main>
   <header>
     <div><small>AVENQEO AI / SALES WORKSPACE</small><h1>Revora</h1><div class="muted">Prospects, campaigns and human-reviewed drafts.</div></div>
-    <span class="badge">HOSTED PILOT • SENDING OFF</span>
+    <span class="badge" id="sendingBadge">HOSTED PILOT • SENDING OFF</span>
   </header>
   <div id="message" role="status" aria-live="polite"></div>
   <div class="cards" id="cards" aria-label="Workspace totals"></div>
@@ -778,7 +778,7 @@ async function loadAccount(){
 }
 $('refresh').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Refreshing…');try{await refreshStats();if(configs[current])await loadRecords(current);else if(current==='analytics')await loadAnalytics();else if(current==='onboarding')await loadOnboarding();else if(current==='account')await loadAccount();else if(current==='reminders')await loadReminders();else if(current==='automation'){await loadAutomationOptions();await loadAutomation()}}finally{busy(b,false)}};
 $('logout').onclick=async e=>{if(accountBusy){message('Please wait while your password change is in progress.');return}const b=e.currentTarget;busy(b,true,'Signing out…');try{const res=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',credentials:'same-origin'});if(!res.ok)throw Error('Sign out failed');location.replace('/')}catch(err){message(err.message);busy(b,false)}};
-api('sending/status').then(d=>{window.__sendingEnabled=!!d.sending_enabled}).catch(()=>{window.__sendingEnabled=false});showPage('companies');refreshStats();
+api('sending/status').then(d=>{window.__sendingEnabled=!!d.sending_enabled;const b=document.getElementById('sendingBadge');if(b)b.textContent=d.sending_enabled?'HOSTED PILOT • SENDING ON (APPROVAL GATED)':'HOSTED PILOT • SENDING OFF'}).catch(()=>{window.__sendingEnabled=false});showPage('companies');refreshStats();
 </script>
 </body>
 </html>

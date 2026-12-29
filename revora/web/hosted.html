@@ -35,6 +35,7 @@
     button.danger{color:var(--red);border-color:#75484e;background:#34252c}
     button:hover:not(:disabled){filter:brightness(1.16)}button:disabled{opacity:.55;cursor:not-allowed}
     button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+    .modal-backdrop{position:fixed;inset:0;background:rgba(3,8,16,.72);display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}.modal{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;max-width:440px;width:100%}.modal-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
     .layout{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
     .pane form{display:grid;gap:11px}.record{margin:10px 0;overflow-wrap:anywhere;background:#142337}
     .record strong{display:block;font-size:17px}.record p{white-space:pre-wrap;font-size:14px;margin:5px 0}.record .record-label{font-size:12px;color:var(--muted);display:block}
@@ -89,6 +90,7 @@
     <button type="button" data-page="drafts">Drafts</button>
     <button type="button" data-page="automation">Automation</button>
     <button type="button" data-page="analytics">Analytics</button>
+    <button type="button" data-page="replies">Replies</button>
     <button type="button" data-page="reminders">Review reminders</button>
     <button type="button" data-page="onboarding">Setup checklist</button>
     <button type="button" data-page="connect">Agent connection</button>
@@ -108,6 +110,7 @@
           <label>Campaign<select id="generator-campaign" required></select></label>
           <label>Search contacts<input id="generator-search" type="search" maxlength="200" placeholder="Find a contact"></label>
           <label>Contact<select id="generator-contact" required></select></label>
+          <label>Tone<select id="generator-tone"><option value="direct">Direct</option><option value="friendly" selected>Friendly</option><option value="consultative">Consultative</option></select></label>
           <label>Offer or service (10–1000 characters)<textarea id="generator-offer" required minlength="10" maxlength="1000" placeholder="For example: AI appointment booking and lead qualification for local businesses"></textarea></label>
           <button type="submit" id="generate-draft" class="primary">Generate draft</button>
           <div id="generator-result" role="status"></div>
@@ -237,6 +240,10 @@
     <div id="analytics-results" aria-live="polite"><p class="loading">Loading analytics…</p></div>
   </section>
 
+  <section class="pane hidden" id="replies">
+    <p class="section-kicker">Reply inbox</p><h2>Replies</h2>
+    <div id="replies-results" aria-live="polite"><p class="loading">Loading reply status…</p></div>
+  </section>
   <section class="pane hidden" id="onboarding">
     <p class="section-kicker">Single-owner pilot</p>
     <h2>Setup checklist</h2>
@@ -261,6 +268,10 @@
     <p class="muted">This prelaunch workspace has a single owner. Additional roles and separate workspaces are not yet available.</p>
     <div id="account-results" aria-live="polite"><p class="loading">Loading account settings…</p></div>
   </section>
+  <div id="confirm-modal" class="modal-backdrop hidden"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Please confirm</h2><p id="confirm-text"></p>
+    <div class="modal-actions"><button type="button" id="confirm-cancel">Cancel</button>
+    <button type="button" id="confirm-ok" class="primary">Confirm</button></div></div></div>
   <footer>Revora hosted pilot · Single-owner workspace · Source schema retained · No automated delivery · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></footer>
 </main>
 <script>
@@ -268,6 +279,16 @@
 const $=id=>document.getElementById(id);
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);return e};
 function message(t,success=false){const m=$('message');m.textContent=t||'';m.classList.toggle('success-text',!!success)}
+let confirmResolve=null,confirmReturnFocus=null;
+function confirmAction(text,confirmLabel='Confirm'){return new Promise(resolve=>{confirmResolve=resolve;confirmReturnFocus=document.activeElement;
+  $('confirm-text').textContent=text;$('confirm-ok').textContent=confirmLabel;$('confirm-modal').classList.remove('hidden');$('confirm-cancel').focus()})}
+function closeConfirm(value){$('confirm-modal').classList.add('hidden');const r=confirmResolve;confirmResolve=null;
+  if(confirmReturnFocus&&confirmReturnFocus.focus)confirmReturnFocus.focus();if(r)r(value)}
+document.addEventListener('DOMContentLoaded',()=>{});
+$('confirm-cancel').addEventListener('click',()=>closeConfirm(false));
+$('confirm-ok').addEventListener('click',()=>closeConfirm(true));
+$('confirm-modal').addEventListener('click',e=>{if(e.target===$('confirm-modal'))closeConfirm(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('confirm-modal').classList.contains('hidden'))closeConfirm(false)});
 function notice(parent,text,cls='muted'){const p=el('p',text);p.className=cls;parent.append(p);return p}
 function button(text,fn,cls=''){const b=el('button',text);b.type='button';b.className=cls;b.addEventListener('click',fn);return b}
 function option(select,value,label){const o=el('option',label);o.value=value;select.append(o);return o}
@@ -306,8 +327,8 @@ const configs={
     sorts:[['created_at','Created'],['updated_at','Updated'],['first_name','First name'],['last_name','Last name'],['email','Email'],['company','Company'],['status','Status'],['email_status','Email status']],
     statuses:[['','All statuses'],['new','New'],['queued','Queued (historical)'],['contacted','Contacted'],['replied','Replied'],['meeting','Meeting'],['closed','Closed'],['lost','Lost'],['qualified','Qualified']],
     csv:'Required headers: company_id, email. Optional: first_name, last_name, title, phone, whatsapp, source_url, notes. Export companies to find their IDs.'},
-  campaigns:{title:'Campaign',hint:'Create a draft-only campaign. There is no automated sending.',
-    fields:[['name','Campaign name',1,'text',200]]},
+  campaigns:{title:'Campaign',hint:'Create a draft-only campaign. Sending stays gated until SMTP is configured.',
+    fields:[['name','Campaign name',1,'text',200],['offer','Offer / service',0,'textarea',1000],['audience','Audience',0,'text',500],['follow_up_days','Follow-up after (days)',0,'number',30]]},
   drafts:{title:'Draft',hint:'Compose a personal message for human review. Approval will never send the message in this pilot.',
     fields:[['campaign_id','Campaign',1,'campaigns'],['prospect_id','Contact',1,'contacts'],['subject','Subject',1,'text',300],['body','Message',1,'textarea',15000]],
     sorts:[['created_at','Created'],['updated_at','Updated'],['subject','Subject'],['to_email','Recipient'],['status','Status']],
@@ -319,7 +340,7 @@ const defaults=()=>({q:'',status:'',email_status:'',location:'',industry:'',sort
 const filters={companies:defaults(),contacts:defaults(),drafts:defaults()};
 let current='companies',listSequence=0,statsSequence=0,editing=null,formSequence=0;
 let cache={companies:[],contacts:[],campaigns:[]},latestStatus=null,analyticsOffset=0;
-const panelIds=['workspace','discovery','analytics','onboarding','connect','account','reminders','automation'];
+const panelIds=['workspace','discovery','analytics','onboarding','connect','account','reminders','automation','replies'];
 let analyticsSequence=0,onboardingSequence=0,accountSequence=0,accountBusy=false,remindersSequence=0,reminderOptionsSequence=0;
 
 function renderTotals(data){$('cards').replaceChildren(card('Companies',data.companies),card('Contacts',data.contacts),card('Campaigns',data.campaigns),card('Awaiting review',data.pending_drafts))}
@@ -393,7 +414,7 @@ function renderForm(kind,record=null){
   form.onsubmit=async e=>{
     e.preventDefault();busy(save,true,'Saving…');
     try{
-      const data=Object.fromEntries(new FormData(form));
+      const data=Object.fromEntries(new FormData(form));if(kind==='campaigns'){if(!data.follow_up_days)delete data.follow_up_days;else data.follow_up_days=Number(data.follow_up_days)}
       const r=record?await api('records/'+kind+'/'+encodeURIComponent(record.id),data,'PATCH'):await api(kind,data);
       if(r&&r.duplicate)message('Duplicate already exists; no extra record was created. No messages sent.',true);
       else if(record)message(kind==='drafts'?'Draft updated and awaiting review. No messages sent.':'Changes saved. No messages sent.',true);
@@ -425,28 +446,30 @@ function renderRecord(kind,r){
     detail(d,'Website',r.website,true);detail(d,'Location',r.location);detail(d,'Industry',r.industry);detail(d,'Business phone',r.phone);detail(d,'Source',r.source_url,true);detail(d,'Research notes',r.notes);
   }else if(kind==='contacts'){
     detail(d,'Company',r.company);detail(d,'Role',r.title);detail(d,'Email',r.email);detail(d,'Phone',r.phone);detail(d,'WhatsApp (recorded number; consent not established)',r.whatsapp);
-    notice(d,'Verification: '+(r.email_status||'guess')+' (stored email status)');
     const v=r.verification_status||'unverified',label={unverified:'Not checked',domain_valid_mailbox_unconfirmed:'Domain valid · mailbox unconfirmed',invalid:'Invalid email/domain',dns_temporary_failure:'Temporary DNS issue'}[v]||v;
-    const state=el('p');state.append(pill(label,v==='invalid'||v==='dns_temporary_failure'?'warning':v==='domain_valid_mailbox_unconfirmed'?'good':''));
+    const state=el('p');state.append(el('span','Email check: '),pill(label,v==='invalid'||v==='dns_temporary_failure'?'warning':v==='domain_valid_mailbox_unconfirmed'?'good':''));
     d.append(state);if(r.verification_reason)notice(d,r.verification_reason);if(r.verification_checked_at)detail(d,'Checked',displayTime(r.verification_checked_at));
     detail(d,'Source',r.source_url,true);detail(d,'Research notes',r.personalization_notes);
   }else if(kind==='drafts'){
     detail(d,'To',r.to_email);const s=r.status||'pending_review',p=el('p');p.append(pill(s,s==='approved_draft_only'?'good':s==='rejected'?'warning':''));
     d.append(p);if(s==='approved_draft_only')notice(d,'Approved for review only. No messages sent.','success-text');detail(d,'Message',r.body);
-  }else detail(d,'Status',r.status);
+  }else{detail(d,'Status',r.status);detail(d,'Offer / service',r.offer);detail(d,'Audience',r.audience);if(r.follow_up_days)detail(d,'Follow-up after',r.follow_up_days+' days')}
   if(kind!=='campaigns'){
     const actions=el('div');actions.className='record-actions';
     const isDraft=kind==='drafts',editable=!isDraft||['pending_review','approved_draft_only','rejected'].includes(r.status||'pending_review');
     if(editable)actions.append(button('Edit '+configs[kind].title.toLowerCase(),()=>{renderForm(kind,r);$('formtitle').scrollIntoView({block:'start'});const first=$('form').querySelector('input,select,textarea');if(first)first.focus({preventScroll:true});message('Editing '+configs[kind].title.toLowerCase()+'.')}));
     if(kind==='contacts')actions.append(button('Verify email',async e=>runRecordAction(e.currentTarget,'Checking…',async()=>{const result=await api('contacts/'+encodeURIComponent(r.id)+'/verify',{});message('Email check complete: '+(result.verification_status||'result unavailable')+'. Mailbox delivery is not confirmed.',true);await loadRecords(kind);await refreshStats()})));
-    if(isDraft&&r.status==='pending_review')actions.append(button('Approve draft',async e=>runRecordAction(e.currentTarget,'Approving…',async()=>{if(!window.confirm('Approve this draft for review only? Nothing will be sent.'))return;await api('drafts/'+encodeURIComponent(r.id)+'/approve',{});message('Draft approved for review only. No messages sent.',true);await loadRecords(kind);await refreshStats()}),'primary'));
+    if(isDraft&&r.status==='pending_review')actions.append(button('Approve draft',async e=>runRecordAction(e.currentTarget,'Approving…',async()=>{if(!await confirmAction('Approve this draft for review only? Nothing will be sent.','Approve draft'))return;await api('drafts/'+encodeURIComponent(r.id)+'/approve',{});message('Draft approved for review only. No messages sent.',true);await loadRecords(kind);await refreshStats()}),'primary'));
+    if(isDraft&&r.status==='approved_draft_only'&&window.__sendingEnabled)actions.append(button('Send approved draft',async e=>runRecordAction(e.currentTarget,'Sending…',async()=>{
+      if(!await confirmAction('Send this approved draft to '+(r.to_email||'the contact')+' now? This is a real email.','Send email'))return;
+      const res=await api('drafts/'+encodeURIComponent(r.id)+'/send',{});message('Email sent to '+res.to_email+'.',true);await loadRecords(kind);await refreshStats()}),'primary'));
     if(isDraft&&['pending_review','approved_draft_only'].includes(r.status))actions.append(button('Reject draft',async e=>runRecordAction(e.currentTarget,'Rejecting…',async()=>{await api('drafts/'+encodeURIComponent(r.id)+'/reject',{});message('Draft rejected. No messages sent.',true);await loadRecords(kind);await refreshStats()})));
     if(isDraft){const history=el('div');history.className='hidden subsection';
       actions.append(button('Status history',async e=>{if(!history.classList.contains('hidden')){history.classList.add('hidden');return}
         history.classList.remove('hidden');history.replaceChildren(el('p','Loading history…'));try{const events=await api('drafts/'+encodeURIComponent(r.id)+'/history');history.replaceChildren();if(!events.length)notice(history,'No recorded status history.');for(const x of events){const line=el('div');line.className='audit-entry';line.append(el('strong',x.action+' · '+(x.from_status||'created')+' → '+(x.to_status||'unknown')),el('small',(x.actor||'owner')+' · '+displayTime(x.created_at)));history.append(line)}}catch(err){history.replaceChildren(el('p',err.message))}}));
       d.append(actions,history);
     }else d.append(actions);
-    if(editable)actions.append(button('Delete '+configs[kind].title.toLowerCase(),async e=>runRecordAction(e.currentTarget,'Deleting…',async()=>{if(!window.confirm('Delete this '+configs[kind].title.toLowerCase()+'? This cannot be undone.'))return;
+    if(editable)actions.append(button('Delete '+configs[kind].title.toLowerCase(),async e=>runRecordAction(e.currentTarget,'Deleting…',async()=>{if(!await confirmAction('Delete this '+configs[kind].title.toLowerCase()+'? This cannot be undone.','Delete'))return;
       await api('records/'+kind+'/'+encodeURIComponent(r.id),undefined,'DELETE');message('Record deleted.',true);
       if(editing&&editing.id===r.id)renderForm(kind);await loadRecords(kind);await refreshStats()}),'danger'));
   }
@@ -478,6 +501,7 @@ function showPage(page){if(!configs[page]&&!panelIds.includes(page))return;if(ac
   else if(page==='connect'){$('endpoint').textContent=location.origin+'/mcp/';renderAgentDetails();refreshStats()}
   else if(page==='analytics'){analyticsOffset=0;loadAnalytics()}
   else if(page==='onboarding')loadOnboarding();
+  else if(page==='replies')loadReplies();
   else if(page==='account')loadAccount();
   else if(page==='automation'){if(previous!=='automation')automationPage=1;loadAutomationOptions();loadAutomation()}
   else if(page==='reminders'){if(previous!=='reminders'){reminderPage=1;setReminderMinimum()}loadReminderOptions();loadReminders()}
@@ -490,7 +514,7 @@ $('csv-file').addEventListener('change',async()=>{const f=$('csv-file').files[0]
 $('csv-form').addEventListener('submit',async e=>{e.preventDefault();const kind=current;if(!paginated.has(kind))return;const csv=$('csv-text').value;
   const box=$('csv-results');box.replaceChildren();if(!csv.trim()){notice(box,'Provide a CSV file or paste its contents.','warn-text');return}
   if(new TextEncoder().encode(csv).length>512000){notice(box,'CSV exceeds 512 KB. Split it into smaller batches.','warn-text');return}
-  if(!window.confirm('Import these '+kind+' into your workspace? Existing duplicates will be skipped.'))return;
+  if(!await confirmAction('Import these '+kind+' into your workspace? Existing duplicates will be skipped.','Import'))return;
   const b=$('csv-import');busy(b,true,'Importing…');try{const r=await api('import/'+kind,{csv_text:csv});if(current===kind){box.replaceChildren(el('strong','Created '+(r.created||0)+' · duplicates '+(r.duplicate||0)+' · errors '+(r.error||0)));
     for(const x of r.results||[])if(x.status==='error')notice(box,'Row '+x.row+': '+(x.error||'Invalid record'),'warn-text');
     if(!(r.error||0))$('csv-text').value='';filters[kind].page=1;await loadRecords(kind)}
@@ -520,7 +544,7 @@ $('generator-search').addEventListener('input',()=>{clearTimeout(genSearchTimer)
 $('generator-search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(genSearchTimer);loadGeneratorContacts($('generator-search').value)}});
 $('generator-form').addEventListener('submit',async e=>{
   e.preventDefault();const b=$('generate-draft'),result=$('generator-result');result.replaceChildren();busy(b,true,'Generating…');
-  try{const r=await api('drafts/generate',{campaign_id:$('generator-campaign').value,prospect_ids:[$('generator-contact').value],offer:$('generator-offer').value.trim()});
+  try{const r=await api('drafts/generate',{campaign_id:$('generator-campaign').value,prospect_ids:[$('generator-contact').value],offer:$('generator-offer').value.trim(),tone:$('generator-tone').value});
     notice(result,'Drafts created: '+(r.created||0)+' · errors: '+(r.error||0)+'. No messages sent.','success-text');
     for(const x of r.results||[])if(x.status==='error')notice(result,x.error||'Could not generate draft.','warn-text');
     if(r.created){message('Draft generated and awaiting human review. No messages sent.',true);filters.drafts.page=1;await loadRecords('drafts');await refreshStats()}
@@ -554,7 +578,7 @@ $('discovery-form').addEventListener('submit',async e=>{e.preventDefault();const
 $('select-all-leads').addEventListener('click',()=>{selectedLeads=new Set(discovered.map((_,i)=>i));$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=true);updateSelection()});
 $('clear-leads').addEventListener('click',()=>{selectedLeads.clear();$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=false);updateSelection()});
 $('save-leads').addEventListener('click',async e=>{if(!selectedLeads.size)return;const selected=Array.from(selectedLeads).map(i=>discovered[i]).filter(Boolean),b=e.currentTarget;
-  if(!window.confirm('Save '+selected.length+' selected leads to Revora? No messages will be sent.'))return;
+  if(!await confirmAction('Save '+selected.length+' selected leads to Revora? No messages will be sent.','Save leads'))return;
   busy(b,true,'Saving leads…');$('discovery-search').disabled=true;$('select-all-leads').disabled=true;$('clear-leads').disabled=true;$('discovery-results').querySelectorAll('input[type=checkbox]').forEach(c=>c.disabled=true);const result=$('discovery-save-result');result.replaceChildren();try{const r=await api('discovery/save',{leads:selected});
     const created=r.created??r.created_leads??r.saved??0,duplicates=r.duplicate??r.duplicates??r.skipped??0,errors=r.error??r.errors??0;
     notice(result,'Save finished. Created: '+created+' · duplicates: '+duplicates+' · errors: '+(Array.isArray(errors)?errors.length:errors)+'. No messages sent.','success-text');
@@ -574,8 +598,12 @@ async function loadAnalytics(){const seq=++analyticsSequence,box=$('analytics-re
   const next=button('Next',()=>{analyticsOffset+=25;loadAnalytics()});next.disabled=!p.has_more;nav.append(prev,el('span',(p.total||0)+' campaigns'),next);box.append(nav)
   }catch(e){if(current==='analytics'&&seq===analyticsSequence)box.replaceChildren(el('p',e.message),button('Retry',loadAnalytics))}
 }
+async function loadReplies(){const box=$('replies-results');box.replaceChildren(el('p','Loading reply status…'));
+  try{const d=await api('replies');box.replaceChildren(el('h3',d.replies_available?'Reply inbox connected':'Reply inbox not connected yet'));
+  notice(box,d.note||'');detail(box,'IMAP configured',d.imap_configured?'Yes':'No');
+  if(!(d.items||[]).length)notice(box,'No replies to show.')}catch(e){box.replaceChildren(el('p',e.message))}}
 async function loadOnboarding(){const seq=++onboardingSequence,box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding'||seq!==onboardingSequence)return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
-  const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts'};
+  const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts',agent:'connect'};
   for(const step of data.steps||[]){const li=el('li'),title=el('span',step.title);title.className='step-title';li.append(pill(step.complete?'Done':'Pending',step.complete?'good':'warning'),title);if(!step.complete&&pages[step.id])li.append(button('Open',()=>showPage(pages[step.id])));steps.append(li)}
   box.append(steps);if(data.note)notice(box,data.note)
   }catch(e){if(current==='onboarding'&&seq===onboardingSequence)box.replaceChildren(el('p',e.message),button('Retry',loadOnboarding))}
@@ -620,7 +648,7 @@ function renderReminder(r){
   if(r.due_marked_at)detail(d,'Marked due',displayTime(r.due_marked_at));
   if(r.target_missing)notice(d,'The original record no longer exists. You can dismiss this reminder.','warn-text');
   const actions=el('div');actions.className='record-actions';
-  if(['scheduled','due'].includes(status))actions.append(button('Cancel reminder',async e=>runRecordAction(e.currentTarget,'Cancelling…',async()=>{if(!window.confirm('Cancel this review reminder? The underlying record will not be changed.'))return;await api('reminders/'+encodeURIComponent(r.id)+'/cancel',{});message('Review reminder cancelled.',true);await loadReminders()}),'danger'));
+  if(['scheduled','due'].includes(status))actions.append(button('Cancel reminder',async e=>runRecordAction(e.currentTarget,'Cancelling…',async()=>{if(!await confirmAction('Cancel this review reminder? The underlying record will not be changed.','Cancel reminder'))return;await api('reminders/'+encodeURIComponent(r.id)+'/cancel',{});message('Review reminder cancelled.',true);await loadReminders()}),'danger'));
   if(status==='due')actions.append(button('Mark reviewed',async e=>runRecordAction(e.currentTarget,'Completing…',async()=>{await api('reminders/'+encodeURIComponent(r.id)+'/complete',{});message('Review reminder completed. No message was sent.',true);await loadReminders()}),'primary'));
   const pages={draft:'drafts',contact:'contacts',campaign:'campaigns'};
   if(!r.target_missing&&pages[r.target_kind])actions.append(button('Open '+pages[r.target_kind],()=>showPage(pages[r.target_kind])));
@@ -735,7 +763,7 @@ async function loadAccount(){
 }
 $('refresh').onclick=async e=>{const b=e.currentTarget;busy(b,true,'Refreshing…');try{await refreshStats();if(configs[current])await loadRecords(current);else if(current==='analytics')await loadAnalytics();else if(current==='onboarding')await loadOnboarding();else if(current==='account')await loadAccount();else if(current==='reminders')await loadReminders();else if(current==='automation'){await loadAutomationOptions();await loadAutomation()}}finally{busy(b,false)}};
 $('logout').onclick=async e=>{if(accountBusy){message('Please wait while your password change is in progress.');return}const b=e.currentTarget;busy(b,true,'Signing out…');try{const res=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',credentials:'same-origin'});if(!res.ok)throw Error('Sign out failed');location.replace('/')}catch(err){message(err.message);busy(b,false)}};
-showPage('companies');refreshStats();
+api('sending/status').then(d=>{window.__sendingEnabled=!!d.sending_enabled}).catch(()=>{window.__sendingEnabled=false});showPage('companies');refreshStats();
 </script>
 </body>
 </html>

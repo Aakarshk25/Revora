@@ -121,7 +121,7 @@ async def campaign_analytics(state: StateManager | None = None, *,
     }
 
 
-async def onboarding_status(state: StateManager | None = None) -> dict[str, Any]:
+async def onboarding_status(state: StateManager | None = None, agent: dict | None = None) -> dict[str, Any]:
     """A non-persistent, truthful checklist for the single-owner pilot."""
     s = _workspace_state(state)
     async with s._connect() as db:
@@ -143,6 +143,9 @@ async def onboarding_status(state: StateManager | None = None) -> dict[str, Any]
         {"id": "draft", "title": "Create your first draft", "complete": counts["drafts"] > 0},
         {"id": "review", "title": "Review and approve a draft (no sending)",
          "complete": counts["approved_drafts"] > 0},
+        {"id": "agent", "title": "Connect ChatGPT as agent",
+         "complete": bool(agent and (agent.get("connected") or agent.get("last_seen"))),
+         "detail": (agent or {}).get("status", "unknown")},
     ]
     complete = sum(step["complete"] for step in steps)
     return {

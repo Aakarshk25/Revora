@@ -70,7 +70,7 @@ def test_signature_once_env_override_and_attachment_line():
     assert "Test Sender" in company_signature(env)
     draft2 = build_draft(person, company, "AI support", "direct", env=env)
     assert "I have attached a short PDF about Avenqeo AI for your reference." in draft2["body"]
-    assert "Website: https://example.com" in draft2["body"]
+    assert "Website: https://avenqeo-ai.in" in draft2["body"]  # official links locked, env cannot override
 
 
 def test_attachment_mime_status_and_fetch_failure():

@@ -37,6 +37,8 @@ from revora import hosted_credentials as credentials
 from revora import hosted_scheduler as scheduler
 from revora import hosted_auth_limits as limits
 from revora import hosted_automation as automation
+from revora import hosted_drafting as drafting
+from revora import hosted_sending as sending
 
 storage.register_backend('turso', TursoBackend())
 WEB = Path(__file__).parent / 'web' / 'hosted.html'
@@ -171,6 +173,9 @@ class PersonInput(Input):
 
 class CampaignInput(Input):
     name: str = Field(min_length=1, max_length=200)
+    offer: str = Field(default='', max_length=1000)
+    audience: str = Field(default='', max_length=500)
+    follow_up_days: int = Field(default=3, ge=1, le=30)
 
 
 class DraftInput(Input):
@@ -197,8 +202,20 @@ async def list_people():
     return await verification.contact_verification_states(await state(), contacts)
 
 
+async def _campaign_meta_table(db):
+    await db.execute('''CREATE TABLE IF NOT EXISTS hosted_campaign_meta (
+        campaign_id TEXT PRIMARY KEY, offer TEXT DEFAULT '', audience TEXT DEFAULT '',
+        follow_up_days INTEGER DEFAULT 3)''')
+
 async def list_campaigns():
-    return await rows('SELECT id,name,status,created_at FROM campaigns ORDER BY created_at DESC LIMIT 200')
+    result = await rows('SELECT id,name,status,created_at FROM campaigns ORDER BY created_at DESC LIMIT 200')
+    try:
+        meta = {r['campaign_id']: r for r in await rows('SELECT campaign_id,offer,audience,follow_up_days FROM hosted_campaign_meta')}
+    except Exception:
+        meta = {}
+    for r in result:
+        r.update({k: meta.get(r['id'], {}).get(k, '' if k != 'follow_up_days' else 3) for k in ('offer','audience','follow_up_days')})
+    return result
 
 
 async def list_drafts():
@@ -214,8 +231,15 @@ async def add_person(data: PersonInput):
 
 
 async def add_campaign(data: CampaignInput):
-    id_ = await (await state()).add_campaign(Campaign(id=secrets.token_hex(6), name=data.name, status='draft'))
-    return {'id': id_, 'status': 'draft'}
+    st = await state()
+    id_ = await st.add_campaign(Campaign(id=secrets.token_hex(6), name=data.name, status='draft'))
+    async with st._connect() as db:
+        await _campaign_meta_table(db)
+        await db.execute('INSERT OR REPLACE INTO hosted_campaign_meta VALUES (?,?,?,?)',
+                         (id_, data.offer.strip(), data.audience.strip(), data.follow_up_days))
+        await db.commit()
+    return {'id': id_, 'status': 'draft', 'offer': data.offer.strip(),
+            'audience': data.audience.strip(), 'follow_up_days': data.follow_up_days}
 
 
 async def add_draft(data: DraftInput, *, actor='owner'):
@@ -229,7 +253,7 @@ async def summary():
         (SELECT count(*) FROM campaigns) AS campaigns,
         (SELECT count(*) FROM outbox WHERE status='pending_review') AS pending_drafts
     """))[0]
-    return {**result,'sending_enabled':False}
+    return {**result,'sending_enabled':sending.sending_status()['sending_enabled']}
 
 
 mcp = MCPServer('Revora Hosted', instructions='Manage prospect research and drafts only. Never send messages, approve drafts, or change secrets. Contact emails are unverified until verified by the owner.')
@@ -542,6 +566,7 @@ class GenerateDraftInput(Input):
     campaign_id: str = Field(min_length=1,max_length=100)
     prospect_ids: list[str] = Field(min_length=1,max_length=20)
     offer: str = Field(min_length=10,max_length=1000)
+    tone: str = Field(default='friendly', pattern='^(direct|friendly|consultative)$')
 
 
 @app.post('/api/drafts/generate')
@@ -556,18 +581,14 @@ async def generate_drafts(data: GenerateDraftInput, request: Request):
             if not person: raise records.RecordError(404,'Contact not found')
             company=await s.get_company(person.company_id)
             if not company: raise records.RecordError(404,'Company not found')
-            name=' '.join(company.name.split())[:180]
-            context=' '.join(x.strip() for x in (company.industry,company.location) if x and x.strip())
-            greeting=f"Hi {person.first_name.strip()}," if person.first_name.strip() else f"Hi {name} team,"
-            intro=f"I came across {name} while researching {context} businesses." if context else f"I came across {name} through its public business listing."
-            subject=f"A quick question for {name}"[:280]
-            body=f"{greeting}\n\n{intro}\n\nI'm reaching out from Avenqeo AI about {data.offer.strip()}. Would you be open to a short conversation to see if it's relevant to your team?\n\nIf this isn't relevant, you can let us know and we won't follow up.\n\nAvenqeo AI"
+            built=drafting.build_draft(person,company,data.offer,data.tone)
+            subject,body=built['subject'],built['body']
             result=await records.create_draft_record(s,{'campaign_id':data.campaign_id,'prospect_id':prospect_id,'subject':subject,'body':body},actor='owner')
             results.append({'prospect_id':prospect_id,**result});created+=1
         except records.RecordError as e:
             results.append({'prospect_id':prospect_id,'status':'error','error':e.message});errors+=1
     if created: await observability.record_write('create_draft',actor='owner')
-    return {'created':created,'error':errors,'results':results,'method':'source_based_template','sending_enabled':False}
+    return {'created':created,'error':errors,'results':results,'method':'source_based_template','tone':data.tone,'sending_enabled':sending.sending_status()['sending_enabled']}
 
 @app.post('/api/drafts/{draft_id}/reject')
 async def reject_draft(draft_id: str, request: Request):
@@ -701,10 +722,34 @@ async def api_analytics(request: Request, limit: int=100, offset: int=0):
     try: return await analytics.campaign_analytics(await state(),limit=limit,offset=offset)
     except ValueError as e: raise HTTPException(422,str(e)) from None
 
+@app.get('/api/sending/status')
+async def api_sending_status(request: Request):
+    require_owner(request)
+    return sending.sending_status()
+
+@app.post('/api/drafts/{draft_id}/send')
+async def api_send_draft(draft_id: str, request: Request):
+    require_owner(request)
+    try:
+        result = await sending.send_approved_draft(await state(), draft_id)
+    except sending.SendingError as e:
+        raise HTTPException(e.status_code, e.message) from None
+    await observability.record_write('send_draft', actor='owner')
+    return result
+
+@app.get('/api/replies')
+async def api_replies(request: Request):
+    require_owner(request)
+    status = sending.sending_status()
+    return {'items': [], 'imap_configured': status['imap_configured'],
+            'replies_available': False,
+            'note': 'Reply inbox is not connected yet. Set REVORA_IMAP_HOST/USERNAME/PASSWORD; ingestion is a follow-up.'}
+
 @app.get('/api/onboarding')
 async def api_onboarding(request: Request):
     require_owner(request)
-    return await analytics.onboarding_status(await state())
+    status = await observability.private_status()
+    return await analytics.onboarding_status(await state(), agent=status.get('agent'))
 
 @app.exception_handler(scheduler.SchedulerError)
 async def scheduler_error_handler(request: Request, exc: scheduler.SchedulerError):

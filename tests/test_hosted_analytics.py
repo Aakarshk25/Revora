@@ -50,7 +50,7 @@ async def test_empty_metrics_are_honest(dbstate):
     assert result["pagination"]["has_more"] is False
     checklist = await onboarding_status(dbstate)
     assert checklist["completed"] == 0
-    assert checklist["total"] == 5
+    assert checklist["total"] == 6
     assert checklist["next_step"] == "company"
 
 
@@ -109,7 +109,10 @@ async def test_analytics_counts_retained_records_not_inferred_campaign_results(d
     assert checklist["counts"] == {"companies": 1, "contacts": 1, "campaigns": 3,
                                    "drafts": 7, "approved_drafts": 1}
     assert checklist["completed"] == 5
-    assert checklist["next_step"] is None
+    assert checklist["next_step"] == "agent"
+    agent_checklist = await onboarding_status(dbstate, agent={"connected": True, "status": "recent"})
+    assert agent_checklist["completed"] == 6
+    assert agent_checklist["next_step"] is None
     # Queries never mutate data, even when obsolete local-delivery records exist.
     assert await campaign_analytics(dbstate, limit=2) == result
 

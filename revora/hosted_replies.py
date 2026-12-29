@@ -21,6 +21,7 @@ from email.utils import parseaddr
 from types import SimpleNamespace
 
 from revora.hosted_drafting import build_reply_draft
+from revora import hosted_sending as sending
 
 MAX_SYNC = 20
 MAX_BODY = 10000
@@ -67,7 +68,8 @@ def replies_status(env=None) -> dict:
             "replies_available": cfg["configured"],
             "imap_host": cfg["host"] if cfg["configured"] else None,
             "note": ("Reply inbox connected (read-only). Sync fetches recent mail and "
-                     "prepares suggested replies for your approval; nothing auto-sends."
+                     "prepares suggested replies for your approval. Safe auto-send "
+                     "(opt-out close only) is on only if REVORA_AUTO_SEND_SAFE=1."
                      if cfg["configured"] else
                      "Reply inbox is not connected. Set REVORA_IMAP_USERNAME/PASSWORD "
                      "(host defaults to imap.gmail.com) to enable sync.")}
@@ -205,7 +207,8 @@ async def list_replies(s, env=None, limit: int = 50) -> dict:
     return {"items": items, **replies_status(env)}
 
 
-async def sync_replies(s, env=None, imap_factory=None, limit: int = MAX_SYNC) -> dict:
+async def sync_replies(s, env=None, imap_factory=None, limit: int = MAX_SYNC,
+                       smtp_factory=None) -> dict:
     cfg = imap_config(env)
     if not cfg["configured"]:
         raise ReplyError(409, "Reply inbox is not connected: set "
@@ -268,9 +271,33 @@ async def sync_replies(s, env=None, imap_factory=None, limit: int = MAX_SYNC) ->
                           "matched_contact": bool(prospect), "reply_draft_id": draft_id,
                           "status": "pending_review"})
         await db.commit()
+    # Semi-auto safe auto-send: opt-out/not-interested close only, and only
+    # when REVORA_AUTO_SEND_SAFE=1. Price/interested/question never auto-send.
+    auto_sent = 0
+    auto_send_errors = []
+    if sending.auto_send_safe_enabled(env):
+        for item in items:
+            if item["classification"] != "not_interested":
+                continue
+            try:
+                await sending.approve_and_send_draft(
+                    s, item["reply_draft_id"], env=env, smtp_factory=smtp_factory)
+                auto_sent += 1
+                item["status"] = "auto_sent"
+                async with s._connect() as db:
+                    await db.execute(
+                        "UPDATE hosted_replies SET status='auto_sent' WHERE id=?",
+                        (item["id"],))
+                    await db.commit()
+            except sending.SendingError as exc:
+                auto_send_errors.append({"reply_id": item["id"], "error": exc.message})
     return {"fetched": len(messages), "stored": stored, "duplicates": duplicates,
+            "auto_sent": auto_sent, "auto_send_errors": auto_send_errors,
             "skipped": skipped, "skipped_automated": skipped_automated,
             "skipped_not_reply": skipped_not_reply,
             "drafts_created": drafts_created, "marked_do_not_contact": marked_dnc,
-            "items": items, "sending_enabled": False,
-            "note": "Suggested replies are pending your approval. Nothing was sent."}
+            "items": items, "sending_enabled": sending.smtp_config(env)["configured"],
+            "auto_send_safe": sending.auto_send_safe_enabled(env),
+            "note": ("Safe opt-out closes were auto-sent; other suggested replies "
+                     "are pending your approval." if auto_sent else
+                     "Suggested replies are pending your approval. Nothing was sent.")}

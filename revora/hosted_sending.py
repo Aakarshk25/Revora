@@ -85,6 +85,12 @@ def build_message(cfg: dict, to_email: str, subject: str, body: str,
     return msg
 
 
+def auto_send_safe_enabled(env=None) -> bool:
+    """Semi-auto: only explicit REVORA_AUTO_SEND_SAFE=1 enables safe auto-send."""
+    env = os.environ if env is None else env
+    return (env.get("REVORA_AUTO_SEND_SAFE") or "").strip() == "1"
+
+
 def sending_status(env=None) -> dict:
     cfg = smtp_config(env)
     env = os.environ if env is None else env
@@ -93,6 +99,7 @@ def sending_status(env=None) -> dict:
         "smtp_configured": cfg["configured"],
         "smtp_from": cfg["from"] or None,
         "daily_limit": cfg["daily_limit"],
+        "auto_send_safe": auto_send_safe_enabled(env),
         "imap_configured": bool((env.get("REVORA_IMAP_USERNAME") or "").strip() and (env.get("REVORA_IMAP_PASSWORD") or "")),
         "attachment_configured": attachment_config(env)["configured"],
         "attachment_name": attachment_config(env)["name"] if attachment_config(env)["configured"] else None,
@@ -150,4 +157,36 @@ async def send_approved_draft(s, draft_id: str, env=None, smtp_factory=None, att
         await db.commit()
     return {"id": draft_id, "status": "sent", "sent_at": now, "to_email": to_email,
             "sent_today": sent_today + 1, "daily_limit": cfg["daily_limit"],
+        "auto_send_safe": auto_send_safe_enabled(env),
             "attachment_name": att["name"] if att["configured"] else None}
+
+
+async def approve_and_send_draft(s, draft_id: str, env=None, smtp_factory=None,
+                                 attachment_opener=None) -> dict:
+    """One-tap: approve a pending draft and send it in a single owner action.
+
+    SMTP must be configured first (409 before any state change). If the send
+    itself fails, the draft stays approved so the owner can retry Send.
+    Daily limit is enforced by send_approved_draft.
+    """
+    cfg = smtp_config(env)
+    if not cfg["configured"]:
+        raise SendingError(409, "Sending is OFF: SMTP is not configured.")
+    now = datetime.now(timezone.utc).isoformat()
+    async with s._connect() as db:
+        async with db.execute(
+            "SELECT status,sent_at FROM outbox WHERE id=?", (draft_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            raise SendingError(404, "Draft not found")
+        if row[0] != "pending_review" or row[1]:
+            raise SendingError(409, "Only a pending, unsent draft can be approved and sent.")
+        await db.execute(
+            "UPDATE outbox SET status='approved_draft_only', updated_at=? "
+            "WHERE id=? AND status='pending_review'", (now, draft_id))
+        await db.commit()
+    result = await send_approved_draft(s, draft_id, env=env, smtp_factory=smtp_factory,
+                                       attachment_opener=attachment_opener)
+    result["approved_and_sent"] = True
+    return result

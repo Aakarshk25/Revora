@@ -459,6 +459,7 @@ function renderRecord(kind,r){
     const isDraft=kind==='drafts',editable=!isDraft||['pending_review','approved_draft_only','rejected'].includes(r.status||'pending_review');
     if(editable)actions.append(button('Edit '+configs[kind].title.toLowerCase(),()=>{renderForm(kind,r);$('formtitle').scrollIntoView({block:'start'});const first=$('form').querySelector('input,select,textarea');if(first)first.focus({preventScroll:true});message('Editing '+configs[kind].title.toLowerCase()+'.')}));
     if(kind==='contacts')actions.append(button('Verify email',async e=>runRecordAction(e.currentTarget,'Checking…',async()=>{const result=await api('contacts/'+encodeURIComponent(r.id)+'/verify',{});message('Email check complete: '+(result.verification_status||'result unavailable')+'. Mailbox delivery is not confirmed.',true);await loadRecords(kind);await refreshStats()})));
+    if(isDraft&&r.status==='pending_review'&&window.__sendingEnabled)actions.append(button('Approve & Send',async e=>runRecordAction(e.currentTarget,'Sending…',async()=>{if(!await confirmAction('Approve and send this draft to '+(r.to_email||'the contact')+' now? This is a real email.','Approve & Send'))return;const res=await api('drafts/'+encodeURIComponent(r.id)+'/approve-and-send',{});message('Email sent to '+res.to_email+'.',true);await loadRecords(kind);await refreshStats()}),'primary'));
     if(isDraft&&r.status==='pending_review')actions.append(button('Approve draft',async e=>runRecordAction(e.currentTarget,'Approving…',async()=>{if(!await confirmAction('Approve this draft for review only? Nothing will be sent.','Approve draft'))return;await api('drafts/'+encodeURIComponent(r.id)+'/approve',{});message('Draft approved for review only. No messages sent.',true);await loadRecords(kind);await refreshStats()}),'primary'));
     if(isDraft&&r.status==='approved_draft_only'&&window.__sendingEnabled)actions.append(button('Send approved draft',async e=>runRecordAction(e.currentTarget,'Sending…',async()=>{
       if(!await confirmAction('Send this approved draft to '+(r.to_email||'the contact')+' now? This is a real email.','Send email'))return;
@@ -598,14 +599,19 @@ async function loadAnalytics(){const seq=++analyticsSequence,box=$('analytics-re
   const next=button('Next',()=>{analyticsOffset+=25;loadAnalytics()});next.disabled=!p.has_more;nav.append(prev,el('span',(p.total||0)+' campaigns'),next);box.append(nav)
   }catch(e){if(current==='analytics'&&seq===analyticsSequence)box.replaceChildren(el('p',e.message),button('Retry',loadAnalytics))}
 }
+let repliesAutoTimer=null;
+async function autoSyncReplies(){try{const r=await api('replies/sync',{});if(r.stored||r.auto_sent)message('Replies auto-synced: '+r.stored+' new'+(r.auto_sent?', '+r.auto_sent+' safe opt-out close(s) auto-sent':'')+'.',true)}catch(e){/* auto-sync is best-effort; manual Sync still available */}}
 async function loadReplies(){const box=$('replies-results');box.replaceChildren(el('p','Loading replies…'));
+  if(!repliesAutoTimer){repliesAutoTimer=setInterval(()=>{if(current==='replies'){autoSyncReplies().then(()=>loadReplies())}},15*60*1000)}
+  await autoSyncReplies();
   try{const d=await api('replies');box.replaceChildren(el('h3',d.replies_available?'Reply inbox connected':'Reply inbox not connected yet'));
   notice(box,d.note||'');detail(box,'IMAP configured',d.imap_configured?'Yes':'No');
   const syncBtn=button('Sync replies',async()=>{busy(syncBtn,true,'Syncing…');
     try{const r=await api('replies/sync',{});message('Synced: '+r.stored+' new repl'+(r.stored===1?'y':'ies')+', '+r.duplicates+' duplicate(s). Suggested replies are pending your approval. Nothing was sent.',true);await loadReplies()}
     catch(e){message(e.message);busy(syncBtn,false)}},'primary');
   syncBtn.disabled=!d.imap_configured;box.append(syncBtn);
-  try{const st=await api('sending/status');detail(box,'PDF attachment',st.attachment_configured?('Configured — '+st.attachment_name+' will be attached to approved sends'):'Not configured (set REVORA_ATTACHMENT_URL)')}catch(e){}
+  notice(box,'Semi-auto: replies auto-sync when you open this page and every 15 minutes. Price, demo and question replies always need your approval. Safe auto-send of opt-out closes only happens if REVORA_AUTO_SEND_SAFE=1 is set in Vercel env (default off). Background sync every 15 minutes needs REVORA_CRON_SECRET set in Vercel (same value as CRON_SECRET).');
+  try{const st=await api('sending/status');detail(box,'Safe auto-send (opt-out only)',st.auto_send_safe?'On (REVORA_AUTO_SEND_SAFE=1)':'Off (default)');detail(box,'PDF attachment',st.attachment_configured?('Configured — '+st.attachment_name+' will be attached to approved sends'):'Not configured (set REVORA_ATTACHMENT_URL)')}catch(e){}
   const labels={interested:'Interested',price:'Asking price',not_interested:'Not interested / opt-out',question:'Question'};
   for(const r of d.items||[]){const card=el('article');card.className='record';
     card.append(el('strong',r.subject||'(no subject)'),pill(labels[r.classification]||r.classification||'Question',r.classification==='not_interested'?'warning':'good'));
@@ -615,7 +621,9 @@ async function loadReplies(){const box=$('replies-results');box.replaceChildren(
     card.append(el('h4','Suggested reply (pending your approval — nothing auto-sends)'));
     detail(card,'Subject',r.suggested_subject);
     const sb=el('p',r.suggested_body||'');sb.style.whiteSpace='pre-wrap';card.append(sb);
-    notice(card,'Review and approve this reply draft in Drafts before any send.');box.append(card)}
+    if(r.status==='auto_sent'){notice(card,'Safe opt-out close auto-sent. Contact marked do-not-contact.')}
+    else if(r.reply_draft_id){const asBtn=button('Approve & Send reply',async()=>{if(!await confirmAction('Approve and send this reply to '+(r.from_email||'the sender')+' now? This is a real email.','Approve & Send'))return;busy(asBtn,true,'Sending…');try{const res=await api('drafts/'+encodeURIComponent(r.reply_draft_id)+'/approve-and-send',{});message('Email sent to '+res.to_email+'.',true);await loadReplies()}catch(e){message(e.message);busy(asBtn,false)}},'primary');card.append(asBtn);notice(card,'One tap approves and sends. Or edit first in Drafts.')}
+    box.append(card)}
   if(!(d.items||[]).length)notice(box,'No replies yet. Sync after a lead replies to see it here with a suggested answer.')}catch(e){box.replaceChildren(el('p',e.message))}}
 async function loadOnboarding(){const seq=++onboardingSequence,box=$('onboarding-results');box.replaceChildren(el('p','Loading setup progress…'));try{const data=await api('onboarding');if(current!=='onboarding'||seq!==onboardingSequence)return;box.replaceChildren(el('h3',(data.completed??0)+' of '+(data.total??0)+' setup steps completed'));
   const steps=el('ul');steps.className='steps';const pages={company:'companies',contact:'contacts',campaign:'campaigns',draft:'drafts',review:'drafts',agent:'connect'};

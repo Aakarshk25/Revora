@@ -343,7 +343,19 @@ async def automation_error_handler(request: Request, exc: automation.AutomationE
 @app.middleware('http')
 async def guard(request: Request, call_next):
     path = request.url.path
-    if path == '/api/cron/review-heartbeat':
+    if path == '/api/cron/reply-sync':
+        secret = os.environ.get('REVORA_CRON_SECRET','')
+        provided = request.headers.get('x-cron-secret','') or (
+            request.headers.get('authorization','')[7:]
+            if request.headers.get('authorization','').lower().startswith('bearer ') else '')
+        if not secret:
+            response=JSONResponse({'error':'Reply sync cron is not configured (set REVORA_CRON_SECRET)'},status_code=409)
+        elif request.method != 'GET' or not equal(secret, provided):
+            response=JSONResponse({'error':'Cron authentication required'},status_code=401)
+        else:
+            try: response=await call_next(request)
+            except Exception: response=JSONResponse({'error':'Reply sync unavailable'},status_code=503)
+    elif path == '/api/cron/review-heartbeat':
         if request.method != 'GET' or not scheduler.cron_authorized(request.headers.get('authorization','')):
             response=JSONResponse({'error':'Scheduler authentication required'},status_code=401)
         else:
@@ -736,6 +748,26 @@ async def api_send_draft(draft_id: str, request: Request):
     except sending.SendingError as e:
         raise HTTPException(e.status_code, e.message) from None
     await observability.record_write('send_draft', actor='owner')
+    return result
+
+@app.post('/api/drafts/{draft_id}/approve-and-send')
+async def api_approve_and_send_draft(draft_id: str, request: Request):
+    require_owner(request)
+    try:
+        result = await sending.approve_and_send_draft(await state(), draft_id)
+    except sending.SendingError as e:
+        raise HTTPException(e.status_code, e.message) from None
+    await observability.record_write('send_draft', actor='owner')
+    return result
+
+@app.get('/api/cron/reply-sync')
+async def cron_reply_sync(request: Request):
+    # Auth enforced in guard middleware (REVORA_CRON_SECRET; 409 if unset).
+    try:
+        result = await replies.sync_replies(await state())
+    except replies.ReplyError as e:
+        raise HTTPException(e.status_code, e.message) from None
+    await observability.record_write('sync_replies', actor='system')
     return result
 
 @app.get('/api/replies')
